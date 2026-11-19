@@ -30,7 +30,7 @@ const REPO = resolve(__dirname, '../..');
 const DESIGN_MODEL = process.env.CALL_MODEL || 'sonnet';
 
 // Env for every claude call: never an API key, so it always bills the plan.
-const planEnv = () => { const e = { ...process.env }; delete e.ANTHROPIC_API_KEY; delete e.ANTHROPIC_AUTH_TOKEN; return e; };
+const planEnv = () => { const e = { ...process.env, MAX_THINKING_TOKENS: '0' }; delete e.ANTHROPIC_API_KEY; delete e.ANTHROPIC_AUTH_TOKEN; return e; };
 
 // Run claude -p and return its parsed JSON result.
 function claude(argv, prompt, { cwd } = {}) {
@@ -202,7 +202,9 @@ const sessions = new Map(); // file key -> { id, started }
 const DESIGN_RULES = `You are in CALL MODE: the user is talking in a video call and you design in Figma for them.
 Use figma-cli from this repo through Bash (node src/index.js …). FIGMA_FILE is already set in the env, so every command hits the right file.
 Work ONLY in that file. Never set or change FIGMA_FILE, never pick another file, never script the browser or Chrome yourself. Call mode switches files for the user. If the user asks for something in another file or for something outside the canvas, say in one sentence that you cannot do it.
-Follow the figma-cli rules in CLAUDE.md. Be fast: as few tool calls as possible, no explanations, no questions.
+Follow the figma-cli rules in CLAUDE.md. Be fast: as few tool calls as possible (ideally one read, one write), no explanations, no questions.
+For longer scripts use the Write tool to /tmp/<name>.js, then run node src/index.js eval --file /tmp/<name>.js. Shell redirects like cat > file are blocked.
+When the user names a number ("four variations"), make exactly that many.
 After creating something, select it and scroll the viewport to it with: node src/index.js eval "(async () => { const n = await figma.getNodeByIdAsync('ID'); figma.currentPage.selection = [n]; figma.viewport.scrollAndZoomIntoView([n]); return 'ok' })()"
 Figma runs in Google Chrome (Browser Mode). Never run daemon, connect or setup commands and never open the Figma app. If a command fails with a connection error, stop and say so in one sentence.
 Never overlap new nodes with existing ones. Never delete nodes the user did not ask to delete.
@@ -219,6 +221,8 @@ async function runDesign(command) {
     // agent run anything (it once scripted Chrome and set FIGMA_FILE itself).
     // Only the tools below are allowed, everything else is denied in -p mode.
     '--setting-sources', '',
+    // No extended thinking: in the logs it cost 5-6 s per turn for simple canvas edits.
+    '--settings', JSON.stringify({ alwaysThinkingEnabled: false }),
     '--allowedTools', 'Bash(node src/index.js:*)', 'Bash(figma-cli:*)', 'Read', 'Write(/tmp/**)',
     // Connection is handled by call mode itself. The agent must never restart,
     // reconnect or launch anything (that is how the Figma app popped up once).
@@ -270,6 +274,8 @@ const CLASSIFIER_PROMPT = `You listen to one person's side of a video call. They
 Return DESIGN when the latest sentence asks for, proposes or suggests a CONCRETE action in Figma: create, change, move, recolor, delete, arrange or style something on the canvas, OR work with variables, tokens, colors, styles, components, pages or a design system (e.g. "add the shadcn variables", "show the colors", "make this a component"). The phrasing does not matter: commands, "let's …", "how about we …", "can we …", "we could …" and "maybe add …" all count as long as it names what to draw or change. Examples: "Mach mal sechs Rechtecke", "Make the button bigger", "Let's put a navbar on top", "So how about we design five red rectangles?", "Can we make the card darker?", "Hmm, they should be blue".
 
 Return IGNORE for: greetings, small talk, questions about the call or the other person, talking ABOUT design without naming a concrete thing ("today we want to design something", "I like rounded corners in general"), past events ("we built that in Figma last week"), plans for another day ("next week we do dark mode") and anything unclear.
+
+A request is often split over two sentences ("Hey, can you please create" then "four new variations for speaker 1"). If the latest sentence continues an unfinished earlier one, combine them and keep every number and name from both.
 
 The sentences come from speech-to-text and contain mishearings. Read them by sound: "chat cn", "shad cn", "shit cn" = shadcn; "tailwind" may appear as "tail wind"; "Figma" may appear as "Vigma" or "Figmar". Write the corrected words into the command.
 

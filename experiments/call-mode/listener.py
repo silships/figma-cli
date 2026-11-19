@@ -20,7 +20,7 @@ import mlx_whisper
 
 RATE = 16000
 FRAME = RATE // 20            # 50 ms
-SILENCE_FRAMES = 16           # 0.8 s pause ends an utterance
+SILENCE_FRAMES = 24           # 1.2 s pause ends an utterance (0.8 s cut sentences in half)
 MIN_SPEECH_FRAMES = 6         # ignore blips shorter than 0.3 s
 MAX_FRAMES = 30 * 20          # cut at 30 s
 MODEL = os.environ.get("CALL_WHISPER_MODEL", "mlx-community/whisper-large-v3-turbo")
