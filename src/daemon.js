@@ -366,6 +366,7 @@ async function handleRequest(req, res) {
       // FIGMA_FILE and rebinds when they diverge — otherwise commands silently
       // hit whichever file happened to be first when the daemon started.
       file: (cdpClient && cdpClient.pageTitle) || null,
+      fileUrl: (cdpClient && cdpClient.pageUrl) || null,
       // The pin this daemon will connect with. Lets the CLI catch a pin
       // mismatch before the daemon has bound any file (file is still null).
       pin: process.env.FIGMA_FILE || null,

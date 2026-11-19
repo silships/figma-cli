@@ -10,6 +10,8 @@
  *   node experiments/call-mode/call.mjs --mic 1    # mic index directly
  *   node experiments/call-mode/call.mjs --text     # type commands, no mic (test)
  *   node experiments/call-mode/call.mjs --auto     # no wake word needed, Haiku decides
+ *   node experiments/call-mode/call.mjs --file <file key or name>   # pin the Figma file
+ *   node experiments/call-mode/call.mjs --dry      # show commands, draw nothing
  *
  * Env: FIG_AGENT_MODEL, CALL_WHISPER_MODEL, CALL_LANG, CALL_WAKE (regex)
  */
@@ -20,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 process.env.FIG_AGENT_MODEL ||= 'claude-sonnet-5-5';
+process.env.FIGMA_CLI_ENTRY ||= resolve(__dirname, '../../src/index.js');
 
 const { toolLoop } = await import('../../plugins/voice/index.js');
 const { getKey } = await import('../../src/credentials.js');
@@ -38,6 +41,14 @@ const red = (s) => `\x1b[31m${s}\x1b[0m`;
 const ts = () => new Date().toTimeString().slice(0, 8);
 
 const args = process.argv.slice(2);
+
+// --file <name or file key>: pin every command to one open Figma file
+if (args.includes('--file')) {
+  process.env.FIGMA_FILE = args[args.indexOf('--file') + 1];
+  const cli = resolve(__dirname, '../../src/index.js');
+  const bound = execSync(`node "${cli}" eval 'figma.root.name + " (" + figma.fileKey + ")"'`, { encoding: 'utf-8' }).trim().split('\n').pop();
+  console.log(`Figma file: ${bound}`);
+}
 const apiKey = process.env.ANTHROPIC_API_KEY || getKey('ANTHROPIC_API_KEY');
 if (!apiKey) { console.log(red('No ANTHROPIC_API_KEY. Run: figma-cli plugins setup voice')); process.exit(1); }
 

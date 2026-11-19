@@ -441,7 +441,7 @@ function daemonBinding() {
       encoding: 'utf8', stdio: 'pipe', timeout: 1000,
     });
     const health = JSON.parse(body);
-    return { file: health.file || null, pin: health.pin || null, known: 'pin' in health };
+    return { file: health.file || null, fileUrl: health.fileUrl || null, pin: health.pin || null, known: 'pin' in health };
   } catch {
     return null;
   }
@@ -458,7 +458,10 @@ function daemonPinMismatch() {
   if (!want) return false;
   const binding = daemonBinding();
   if (!binding) return false;
-  if (binding.file) return !binding.file.toLowerCase().includes(want.toLowerCase());
+  if (binding.file) {
+    const w = want.toLowerCase();
+    return !binding.file.toLowerCase().includes(w) && !(binding.fileUrl || '').toLowerCase().includes(w);
+  }
   // No file bound yet: the daemon will connect with its own pin, so a
   // different pin means it would land on the wrong file.
   return binding.known && (binding.pin || '').toLowerCase() !== want.toLowerCase();

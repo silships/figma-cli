@@ -252,7 +252,8 @@ export class FigmaClient {
 
     let page;
     if (pageTitle) {
-      page = pages.find(p => p.title.includes(pageTitle) && (isDesignPage(p) || isSlidesPage(p)));
+      // Match the tab title or the file key in the URL (several files can share a title like "Untitled").
+      page = pages.find(p => (p.title.includes(pageTitle) || (p.url || '').includes(pageTitle)) && (isDesignPage(p) || isSlidesPage(p)));
     } else {
       page = pages.find(isDesignPage) || pages.find(isSlidesPage);
     }
