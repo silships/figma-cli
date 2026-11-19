@@ -44,7 +44,9 @@ const args = process.argv.slice(2);
 
 // --file <name or file key>: pin every command to one open Figma file
 if (args.includes('--file')) {
-  process.env.FIGMA_FILE = args[args.indexOf('--file') + 1];
+  const want = args[args.indexOf('--file') + 1];
+  if (!want || want.startsWith('--')) { console.log(red('--file needs a file key or name')); process.exit(1); }
+  process.env.FIGMA_FILE = want;
   const cli = resolve(__dirname, '../../src/index.js');
   const bound = execSync(`node "${cli}" eval 'figma.root.name + " (" + figma.fileKey + ")"'`, { encoding: 'utf-8' }).trim().split('\n').pop();
   console.log(`Figma file: ${bound}`);
