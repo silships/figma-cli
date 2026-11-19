@@ -27,7 +27,10 @@ import { randomUUID } from 'node:crypto';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(__dirname, '../..');
-const DESIGN_MODEL = process.env.CALL_MODEL || 'sonnet';
+const DESIGN_MODEL = process.env.CALL_MODEL || 'sonnet';      // complex jobs
+const SIMPLE_MODEL = process.env.CALL_SIMPLE_MODEL || 'haiku'; // simple jobs: faster, less usage
+// Wake-word commands skip the classifier, so a quick pattern sorts them.
+const looksSimple = (t) => t.length < 90 && !/variation|variant|redesign|layout|landing|dashboard|page|screen|component|style|cool|better|improve|creative|look/i.test(t);
 
 // Env for every claude call: never an API key, so it always bills the plan.
 const planEnv = () => { const e = { ...process.env, MAX_THINKING_TOKENS: '0' }; delete e.ANTHROPIC_API_KEY; delete e.ANTHROPIC_AUTH_TOKEN; return e; };
@@ -210,13 +213,13 @@ Figma runs in Google Chrome (Browser Mode). Never run daemon, connect or setup c
 Never overlap new nodes with existing ones. Never delete nodes the user did not ask to delete.
 End with ONE short sentence saying what you made.`;
 
-async function runDesign(command) {
+async function runDesign(command, model = DESIGN_MODEL) {
   await followOpenFile();
   const key = FIXED_FILE ? process.env.FIGMA_FILE : currentKey;
   if (!sessions.has(key)) sessions.set(key, { id: randomUUID(), started: false });
   const s = sessions.get(key);
   const argv = [
-    '--model', DESIGN_MODEL, '--strict-mcp-config', '--disable-slash-commands',
+    '--model', model, '--strict-mcp-config', '--disable-slash-commands',
     // No user/project settings: their broad Bash allow rules would let the
     // agent run anything (it once scripted Chrome and set FIGMA_FILE itself).
     // Only the tools below are allowed, everything else is denied in -p mode.
@@ -242,20 +245,21 @@ let busy = false;
 
 const DRY = args.includes('--dry'); // show what would run, draw nothing
 
-function enqueue(command) {
-  if (DRY) { console.log(`${ts()} ${cyan('▶ [dry] ' + command)}`); return; }
-  jobs.push(command);
+function enqueue(command, level) {
+  const model = (level || (looksSimple(command) ? 'simple' : 'complex')) === 'simple' ? SIMPLE_MODEL : DESIGN_MODEL;
+  if (DRY) { console.log(`${ts()} ${cyan('▶ [dry] ' + command)} ${gray(model)}`); return; }
+  jobs.push({ command, model });
   pump();
 }
 
 async function pump() {
   if (busy || jobs.length === 0) return;
   busy = true;
-  const command = jobs.shift();
+  const { command, model } = jobs.shift();
   const t0 = Date.now();
-  console.log(`${ts()} ${cyan('▶ ' + command)}`);
+  console.log(`${ts()} ${cyan('▶ ' + command)} ${gray(model)}`);
   try {
-    const answer = await runDesign(command);
+    const answer = await runDesign(command, model);
     console.log(`${ts()} ${green('✓')} ${answer || 'done'} ${gray(`(${((Date.now() - t0) / 1000).toFixed(1)} s)`)}`);
   } catch (err) {
     console.log(`${ts()} ${red('✗ ' + err.message)}`);
@@ -279,7 +283,9 @@ A request is often split over two sentences ("Hey, can you please create" then "
 
 The sentences come from speech-to-text and contain mishearings. Read them by sound: "chat cn", "shad cn", "shit cn" = shadcn; "tailwind" may appear as "tail wind"; "Figma" may appear as "Vigma" or "Figmar". Write the corrected words into the command.
 
-Reply with JSON only: {"action":"DESIGN","command":"<the instruction, self-contained, resolved with context>"} or {"action":"IGNORE"}`;
+For DESIGN also rate the job: "simple" = a few basic shapes, text, colors, moving, resizing, deleting or one small property change ("add five rectangles", "make it blue", "move the card left"). "complex" = variations, redesigns, whole screens or components, anything about style or taste ("make it look cooler", "four new variations").
+
+Reply with JSON only: {"action":"DESIGN","level":"simple|complex","command":"<the instruction, self-contained, resolved with context>"} or {"action":"IGNORE"}`;
 
 async function classify(text) {
   const prompt = `Earlier sentences:\n${recent.map((s) => '- ' + s).join('\n') || '(none)'}\n\nLatest sentence:\n${text}`;
@@ -316,7 +322,7 @@ async function onUtterance(text, meta = '') {
       if (recent.length > 6) recent.shift();
       if (verdict.action === 'DESIGN' && verdict.command) {
         console.log(`${ts()} ${gray(text)} ${cyan('→ design')}`);
-        return enqueue(verdict.command);
+        return enqueue(verdict.command, verdict.level);
       }
     } catch (err) {
       console.log(`${ts()} ${red(err.message)}`);
