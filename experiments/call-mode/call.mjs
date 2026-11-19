@@ -9,6 +9,7 @@
  *   node experiments/call-mode/call.mjs            # pick the mic
  *   node experiments/call-mode/call.mjs --mic 1    # mic index directly
  *   node experiments/call-mode/call.mjs --text     # type commands, no mic (test)
+ *   node experiments/call-mode/call.mjs --auto     # no wake word needed, Haiku decides
  *
  * Env: FIG_AGENT_MODEL, CALL_WHISPER_MODEL, CALL_LANG, CALL_WAKE (regex)
  */
@@ -45,7 +46,10 @@ const history = [];
 const jobs = [];
 let busy = false;
 
+const DRY = args.includes('--dry'); // show what would run, draw nothing
+
 function enqueue(command) {
+  if (DRY) { console.log(`${ts()} ${cyan('▶ [dry] ' + command)}`); return; }
   jobs.push(command);
   pump();
 }
@@ -69,10 +73,42 @@ async function pump() {
   pump();
 }
 
+// ─── Auto mode: a small model decides if a sentence is a design command ───
+const AUTO = args.includes('--auto');
+const CLASSIFIER_MODEL = process.env.CALL_CLASSIFIER_MODEL || 'claude-haiku-5-5';
+const recent = []; // last sentences of the conversation, for context
+
+const CLASSIFIER_PROMPT = `You listen to one person's side of a video call. They are a designer who has a tool that draws in Figma. Most sentences are normal conversation and must be IGNORED.
+
+Return DESIGN only when the latest sentence is a direct instruction to create, change, move, recolor, delete, arrange or style something on the Figma canvas right now. Examples: "Mach mal sechs Rechtecke", "Make the button bigger", "Let's put a navbar on top", "Change that card to dark mode".
+
+Return IGNORE for: greetings, small talk, questions to the other person, talking ABOUT design in general ("today we want to design something", "I like rounded corners", "we built that in Figma last week"), plans for later, opinions, and anything unclear. When in doubt: IGNORE.
+
+Reply with JSON only: {"action":"DESIGN","command":"<the instruction, self-contained, resolved with context>"} or {"action":"IGNORE"}`;
+
+async function classify(text) {
+  const res = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+    body: JSON.stringify({
+      model: CLASSIFIER_MODEL,
+      max_tokens: 300,
+      system: CLASSIFIER_PROMPT,
+      messages: [{ role: 'user', content:
+        `Earlier sentences:\n${recent.map((s) => '- ' + s).join('\n') || '(none)'}\n\nLatest sentence:\n${text}` }],
+    }),
+  });
+  if (!res.ok) throw new Error(`classifier ${res.status}: ${await res.text()}`);
+  const data = await res.json();
+  const out = data.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+  const json = out.match(/\{[\s\S]*\}/);
+  return json ? JSON.parse(json[0]) : { action: 'IGNORE' };
+}
+
 // ─── Wake word handling ───
 let armedUntil = 0;
 
-function onUtterance(text, meta = '') {
+async function onUtterance(text, meta = '') {
   const m = text.match(WAKE);
   if (m) {
     const command = text.slice(m.index + m[0].length).trim();
@@ -85,6 +121,19 @@ function onUtterance(text, meta = '') {
     armedUntil = 0;
     return enqueue(text);
   }
+  if (AUTO) {
+    try {
+      const verdict = await classify(text);
+      recent.push(text);
+      if (recent.length > 6) recent.shift();
+      if (verdict.action === 'DESIGN' && verdict.command) {
+        console.log(`${ts()} ${gray(text)} ${cyan('→ design')}`);
+        return enqueue(verdict.command);
+      }
+    } catch (err) {
+      console.log(`${ts()} ${red(err.message)}`);
+    }
+  }
   console.log(`${ts()} ${gray(text + meta)}`);
 }
 
@@ -92,7 +141,8 @@ function onUtterance(text, meta = '') {
 if (args.includes('--text')) {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   console.log('Text mode. Type sentences as if spoken. Only lines with "Figma" run.\n');
-  rl.on('line', (line) => onUtterance(line.trim()));
+  let chain = Promise.resolve();
+  rl.on('line', (line) => { chain = chain.then(() => onUtterance(line.trim())); });
 } else {
   // ─── Mic mode ───
   let mic = args[args.indexOf('--mic') + 1];
@@ -113,12 +163,13 @@ if (args.includes('--text')) {
 
   console.log(gray('Loading whisper model…'));
   const py = spawn(PY, [resolve(__dirname, 'listener.py'), mic], { stdio: ['ignore', 'pipe', 'inherit'] });
+  let chain = Promise.resolve();
   createInterface({ input: py.stdout }).on('line', (line) => {
     let ev;
     try { ev = JSON.parse(line); } catch { return; }
     if (ev.type === 'ready') console.log(green(`\nListening. Start a sentence with "Figma" to design. Ctrl+C to stop.\n`));
     else if (ev.type === 'error') console.log(red(ev.message));
-    else if (ev.type === 'utterance') onUtterance(ev.text, ` (${ev.transcribe_ms} ms)`);
+    else if (ev.type === 'utterance') chain = chain.then(() => onUtterance(ev.text, ` (${ev.transcribe_ms} ms)`));
   });
   py.on('close', (code) => { console.log(red(`listener stopped (${code})`)); process.exit(1); });
   process.on('SIGINT', () => { py.kill('SIGINT'); process.exit(0); });
