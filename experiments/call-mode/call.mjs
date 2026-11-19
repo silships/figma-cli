@@ -93,9 +93,11 @@ const recent = []; // last sentences of the conversation, for context
 
 const CLASSIFIER_PROMPT = `You listen to one person's side of a video call. They are a designer who has a tool that draws in Figma. Most sentences are normal conversation and must be IGNORED.
 
-Return DESIGN when the latest sentence asks for, proposes or suggests a CONCRETE thing on the Figma canvas: something to create, change, move, recolor, delete, arrange or style. The phrasing does not matter: commands, "let's …", "how about we …", "can we …", "we could …" and "maybe add …" all count as long as it names what to draw or change. Examples: "Mach mal sechs Rechtecke", "Make the button bigger", "Let's put a navbar on top", "So how about we design five red rectangles?", "Can we make the card darker?", "Hmm, they should be blue".
+Return DESIGN when the latest sentence asks for, proposes or suggests a CONCRETE action in Figma: create, change, move, recolor, delete, arrange or style something on the canvas, OR work with variables, tokens, colors, styles, components, pages or a design system (e.g. "add the shadcn variables", "show the colors", "make this a component"). The phrasing does not matter: commands, "let's …", "how about we …", "can we …", "we could …" and "maybe add …" all count as long as it names what to draw or change. Examples: "Mach mal sechs Rechtecke", "Make the button bigger", "Let's put a navbar on top", "So how about we design five red rectangles?", "Can we make the card darker?", "Hmm, they should be blue".
 
 Return IGNORE for: greetings, small talk, questions about the call or the other person, talking ABOUT design without naming a concrete thing ("today we want to design something", "I like rounded corners in general"), past events ("we built that in Figma last week"), plans for another day ("next week we do dark mode") and anything unclear.
+
+The sentences come from speech-to-text and contain mishearings. Read them by sound: "chat cn", "shad cn", "shit cn" = shadcn; "tailwind" may appear as "tail wind"; "Figma" may appear as "Vigma" or "Figmar". Write the corrected words into the command.
 
 Reply with JSON only: {"action":"DESIGN","command":"<the instruction, self-contained, resolved with context>"} or {"action":"IGNORE"}`;
 

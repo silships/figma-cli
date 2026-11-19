@@ -89,7 +89,7 @@ def main():
                 t0 = time.time()
                 out = mlx_whisper.transcribe(
                     audio, path_or_hf_repo=MODEL, language=LANG,
-                    initial_prompt="Figma", condition_on_previous_text=False,
+                    initial_prompt="Figma, shadcn, Tailwind, variables, tokens, auto layout, component, frame, rectangle, navbar", condition_on_previous_text=False,
                 )
                 text = (out.get("text") or "").strip()
                 if text:
