@@ -112,10 +112,22 @@ const boundKey = () => {
   } catch { return null; }
 };
 
+// Reloading a figma.com tab makes Figma hand the file to the desktop app when
+// "Open links in desktop app" is on. Call mode must stay in Chrome, so a Figma
+// app that was not running before the reload gets quit again.
+const figmaAppRunning = () => { try { execSync('pgrep -x Figma', { stdio: 'ignore' }); return true; } catch { return false; } };
+function quitFigmaAppIfNew(wasRunning) {
+  if (wasRunning || !figmaAppRunning()) return;
+  try { execSync(`osascript -e 'quit app "Figma"'`, { stdio: 'ignore', timeout: 10000 }); } catch {}
+  console.log(`${ts()} ${gray('closed the Figma app that the reload opened (call mode stays in Chrome)')}`);
+}
+
 async function reloadTab(key) {
   const { default: WebSocket } = await import('ws');
   const p = (await (await fetch(`${CDP}/json`)).json()).find((x) => x.type === 'page' && x.url.includes(key));
   if (!p) return;
+  const appWasRunning = figmaAppRunning();
+  const watch = setInterval(() => quitFigmaAppIfNew(appWasRunning), 1000);
   await new Promise((res) => {
     const ws = new WebSocket(p.webSocketDebuggerUrl);
     ws.on('open', () => ws.send(JSON.stringify({ id: 1, method: 'Page.reload', params: {} })));
@@ -123,6 +135,8 @@ async function reloadTab(key) {
     ws.on('error', res);
   });
   await new Promise((r) => setTimeout(r, 10000)); // Figma needs a moment to load
+  clearInterval(watch);
+  quitFigmaAppIfNew(appWasRunning);
 }
 
 // Make sure figma-cli really talks to this file. Opening another file in the
