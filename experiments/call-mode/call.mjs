@@ -13,19 +13,41 @@
  *   node experiments/call-mode/call.mjs --file <file key or name>   # pin the Figma file
  *   node experiments/call-mode/call.mjs --dry      # show commands, draw nothing
  *
- * Env: FIG_AGENT_MODEL, CALL_WHISPER_MODEL, CALL_LANG, CALL_WAKE (regex)
+ * Everything runs through `claude -p` with your Claude login (monthly plan).
+ * No API key and no API credits. ANTHROPIC_API_KEY is removed from the env
+ * of every claude call so it can never fall back to API billing.
+ *
+ * Env: CALL_MODEL, CALL_CLASSIFIER_MODEL, CALL_WHISPER_MODEL, CALL_LANG, CALL_WAKE (regex)
  */
 import { spawn, execSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { randomUUID } from 'node:crypto';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-process.env.FIG_AGENT_MODEL ||= 'claude-sonnet-5-5';
-process.env.FIGMA_CLI_ENTRY ||= resolve(__dirname, '../../src/index.js');
+const REPO = resolve(__dirname, '../..');
+const DESIGN_MODEL = process.env.CALL_MODEL || 'sonnet';
 
-const { toolLoop } = await import('../../plugins/voice/index.js');
-const { getKey } = await import('../../src/credentials.js');
+// Env for every claude call: never an API key, so it always bills the plan.
+const planEnv = () => { const e = { ...process.env }; delete e.ANTHROPIC_API_KEY; delete e.ANTHROPIC_AUTH_TOKEN; return e; };
+
+// Run claude -p and return its parsed JSON result.
+function claude(argv, prompt, { cwd } = {}) {
+  return new Promise((res, rej) => {
+    const p = spawn('claude', ['-p', '--output-format', 'json', ...argv, prompt], { cwd, env: planEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '', err = '';
+    p.stdout.on('data', (d) => { out += d; });
+    p.stderr.on('data', (d) => { err += d; });
+    p.on('close', (code) => {
+      try {
+        const j = JSON.parse(out);
+        if (j.is_error) return rej(new Error(j.result || 'claude error'));
+        res(j);
+      } catch { rej(new Error(`claude exited ${code}: ${(err || out).slice(0, 300)}`)); }
+    });
+  });
+}
 
 const PY = process.env.CALL_PYTHON || `${process.env.HOME}/.local/pipx/venvs/mlx-whisper/bin/python`;
 // Wake word only counts at the START of a sentence ("Figma, …" / "Hey Figma …").
@@ -42,8 +64,10 @@ const ts = () => new Date().toTimeString().slice(0, 8);
 
 const args = process.argv.slice(2);
 
-// --file <name or file key>: pin every command to one open Figma file
-if (args.includes('--file')) {
+// --file <name or file key>: pin every command to one open Figma file.
+// Without it, every command goes to the Figma file that is visible in Chrome.
+const FIXED_FILE = args.includes('--file');
+if (FIXED_FILE) {
   const want = args[args.indexOf('--file') + 1];
   if (!want || want.startsWith('--')) { console.log(red('--file needs a file key or name')); process.exit(1); }
   process.env.FIGMA_FILE = want;
@@ -51,11 +75,110 @@ if (args.includes('--file')) {
   const bound = execSync(`node "${cli}" eval 'figma.root.name + " (" + figma.fileKey + ")"'`, { encoding: 'utf-8' }).trim().split('\n').pop();
   console.log(`Figma file: ${bound}`);
 }
-const apiKey = process.env.ANTHROPIC_API_KEY || getKey('ANTHROPIC_API_KEY');
-if (!apiKey) { console.log(red('No ANTHROPIC_API_KEY. Run: figma-cli plugins setup voice')); process.exit(1); }
+// Refuse to start unless claude is logged in with the plan (not an API key).
+try {
+  const auth = JSON.parse(execSync('claude auth status', { env: planEnv(), encoding: 'utf-8' }));
+  if (!auth.loggedIn || auth.authMethod !== 'claude.ai') throw new Error(`auth is ${auth.authMethod}`);
+} catch (err) {
+  console.log(red(`claude is not logged in with your plan (${err.message}). Run: claude auth login`));
+  process.exit(1);
+}
+
+// ─── Follow the open file: the visible Figma tab in the debug browser ───
+const CDP = `http://localhost:${process.env.FIGMA_CDP_PORT || 9222}`;
+async function visibleFigmaFile() {
+  const { default: WebSocket } = await import('ws');
+  const pages = (await (await fetch(`${CDP}/json`)).json())
+    .filter((p) => p.type === 'page' && /figma\.com\/(design|file)\//.test(p.url));
+  if (!pages.length) return null;
+  for (const p of pages) {
+    const state = await new Promise((res) => {
+      const ws = new WebSocket(p.webSocketDebuggerUrl);
+      const t = setTimeout(() => { ws.terminate(); res(null); }, 1500);
+      ws.on('open', () => ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: 'document.visibilityState', returnByValue: true } })));
+      ws.on('message', (m) => { clearTimeout(t); res(JSON.parse(m).result?.result?.value); ws.close(); });
+      ws.on('error', () => { clearTimeout(t); res(null); });
+    });
+    if (state === 'visible') return { key: p.url.match(/(?:design|file)\/([^/?]+)/)[1], title: p.title };
+  }
+  const p = pages[0];
+  return { key: p.url.match(/(?:design|file)\/([^/?]+)/)[1], title: p.title };
+}
+
+const CLI = resolve(REPO, 'src/index.js');
+const boundKey = () => {
+  try {
+    return execSync(`node "${CLI}" eval 'figma.fileKey'`, { env: process.env, encoding: 'utf-8', timeout: 20000 }).trim().split('\n').pop();
+  } catch { return null; }
+};
+
+async function reloadTab(key) {
+  const { default: WebSocket } = await import('ws');
+  const p = (await (await fetch(`${CDP}/json`)).json()).find((x) => x.type === 'page' && x.url.includes(key));
+  if (!p) return;
+  await new Promise((res) => {
+    const ws = new WebSocket(p.webSocketDebuggerUrl);
+    ws.on('open', () => ws.send(JSON.stringify({ id: 1, method: 'Page.reload', params: {} })));
+    ws.on('message', () => { ws.close(); res(); });
+    ws.on('error', res);
+  });
+  await new Promise((r) => setTimeout(r, 10000)); // Figma needs a moment to load
+}
+
+// Make sure figma-cli really talks to this file. Opening another file in the
+// same tab can leave the daemon on the old file: restart it, then reload the tab.
+async function ensureBound(key) {
+  if (boundKey() === key) return;
+  console.log(`${ts()} ${gray('reconnecting to the open file…')}`);
+  try { execSync(`node "${CLI}" daemon stop`, { stdio: 'ignore', timeout: 15000 }); } catch {}
+  if (boundKey() === key) return;
+  await reloadTab(key);
+  try { execSync(`node "${CLI}" daemon stop`, { stdio: 'ignore', timeout: 15000 }); } catch {}
+  if (boundKey() !== key) throw new Error(`could not connect to the open Figma file (${key})`);
+}
+
+let currentKey = null;
+async function followOpenFile() {
+  if (FIXED_FILE) return;
+  const f = await visibleFigmaFile().catch(() => null);
+  if (!f) throw new Error('No Figma design file open in the browser');
+  process.env.FIGMA_FILE = f.key;
+  if (f.key !== currentKey) {
+    currentKey = f.key;
+    console.log(`${ts()} ${gray(`Figma file: ${f.title.replace(/ – Figma$/, '')} (${f.key})`)}`);
+  }
+  await ensureBound(f.key);
+}
+
+// ─── Design runner: one Claude Code session for the whole call ───
+const SESSION = randomUUID();
+let sessionStarted = false;
+const DESIGN_RULES = `You are in CALL MODE: the user is talking in a video call and you design in Figma for them.
+Use figma-cli from this repo through Bash (node src/index.js …). FIGMA_FILE is already set in the env, so every command hits the right file.
+Follow the figma-cli rules in CLAUDE.md. Be fast: as few tool calls as possible, no explanations, no questions.
+After creating something, select it and scroll the viewport to it with: node src/index.js eval "(async () => { const n = await figma.getNodeByIdAsync('ID'); figma.currentPage.selection = [n]; figma.viewport.scrollAndZoomIntoView([n]); return 'ok' })()"
+Figma runs in Google Chrome (Browser Mode). Never run daemon, connect or setup commands and never open the Figma app. If a command fails with a connection error, stop and say so in one sentence.
+Never overlap new nodes with existing ones. Never delete nodes the user did not ask to delete.
+End with ONE short sentence saying what you made.`;
+
+async function runDesign(command) {
+  await followOpenFile();
+  const argv = [
+    '--model', DESIGN_MODEL, '--strict-mcp-config', '--disable-slash-commands',
+    '--allowedTools', 'Bash(node src/index.js:*)', 'Bash(figma-cli:*)', 'Read',
+    // Connection is handled by call mode itself. The agent must never restart,
+    // reconnect or launch anything (that is how the Figma app popped up once).
+    '--disallowedTools', 'Bash(node src/index.js daemon:*)', 'Bash(node src/index.js connect:*)',
+    'Bash(figma-cli daemon:*)', 'Bash(figma-cli connect:*)', 'Bash(open:*)',
+    '--append-system-prompt', DESIGN_RULES,
+    sessionStarted ? '--resume' : '--session-id', SESSION,
+  ];
+  const j = await claude(argv, command, { cwd: REPO });
+  sessionStarted = true;
+  return j.result;
+}
 
 // ─── Command queue: one design job at a time, in spoken order ───
-const history = [];
 const jobs = [];
 let busy = false;
 
@@ -74,21 +197,18 @@ async function pump() {
   const t0 = Date.now();
   console.log(`${ts()} ${cyan('▶ ' + command)}`);
   try {
-    const answer = await toolLoop(command, history, apiKey);
+    const answer = await runDesign(command);
     console.log(`${ts()} ${green('✓')} ${answer || 'done'} ${gray(`(${((Date.now() - t0) / 1000).toFixed(1)} s)`)}`);
   } catch (err) {
     console.log(`${ts()} ${red('✗ ' + err.message)}`);
   }
-  // keep context small: last 20 messages are enough for "make them blue"
-  while (history.length > 20) history.shift();
-  while (history.length && (history[0].role !== 'user' || typeof history[0].content !== 'string')) history.shift();
   busy = false;
   pump();
 }
 
 // ─── Auto mode: a small model decides if a sentence is a design command ───
 const AUTO = args.includes('--auto');
-const CLASSIFIER_MODEL = process.env.CALL_CLASSIFIER_MODEL || 'claude-haiku-5-5';
+const CLASSIFIER_MODEL = process.env.CALL_CLASSIFIER_MODEL || 'haiku';
 const recent = []; // last sentences of the conversation, for context
 
 const CLASSIFIER_PROMPT = `You listen to one person's side of a video call. They are a designer who has a tool that draws in Figma. Most sentences are normal conversation and must be IGNORED.
@@ -102,21 +222,12 @@ The sentences come from speech-to-text and contain mishearings. Read them by sou
 Reply with JSON only: {"action":"DESIGN","command":"<the instruction, self-contained, resolved with context>"} or {"action":"IGNORE"}`;
 
 async function classify(text) {
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({
-      model: CLASSIFIER_MODEL,
-      max_tokens: 300,
-      system: CLASSIFIER_PROMPT,
-      messages: [{ role: 'user', content:
-        `Earlier sentences:\n${recent.map((s) => '- ' + s).join('\n') || '(none)'}\n\nLatest sentence:\n${text}` }],
-    }),
-  });
-  if (!res.ok) throw new Error(`classifier ${res.status}: ${await res.text()}`);
-  const data = await res.json();
-  const out = data.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
-  const json = out.match(/\{[\s\S]*\}/);
+  const prompt = `Earlier sentences:\n${recent.map((s) => '- ' + s).join('\n') || '(none)'}\n\nLatest sentence:\n${text}`;
+  const j = await claude([
+    '--model', CLASSIFIER_MODEL, '--tools', '', '--strict-mcp-config', '--disable-slash-commands',
+    '--no-session-persistence', '--setting-sources', '', '--system-prompt', CLASSIFIER_PROMPT,
+  ], prompt, { cwd: '/tmp' });
+  const json = (j.result || '').match(/\{[\s\S]*\}/);
   return json ? JSON.parse(json[0]) : { action: 'IGNORE' };
 }
 
