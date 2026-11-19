@@ -164,11 +164,44 @@ async function followOpenFile() {
   await ensureBound(f.key);
 }
 
-// ─── Design runner: one Claude Code session for the whole call ───
-const SESSION = randomUUID();
-let sessionStarted = false;
+// ─── Switch files by name: "work in the CLI-Test file" ───
+// Looks for an open Figma tab whose name appears in the sentence and brings
+// that tab to the front. Call mode follows the visible tab, so every later
+// command goes to that file.
+const norm = (s) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]/g, '');
+const SWITCH_HINT = /\b(file|datei|switch|wechsel|go to|work in|arbeite|open|öffne)\b/i;
+async function trySwitchFile(text) {
+  if (FIXED_FILE || !SWITCH_HINT.test(text)) return false;
+  const said = norm(text);
+  let pages;
+  try { pages = (await (await fetch(`${CDP}/json`)).json()).filter((p) => p.type === 'page' && /figma\.com\/(design|file)\//.test(p.url)); } catch { return false; }
+  const hit = pages
+    .map((p) => ({ p, name: p.title.replace(/ [–-] Figma$/, '') }))
+    .filter(({ name }) => norm(name).length >= 3 && said.includes(norm(name)))
+    .sort((a, b) => norm(b.name).length - norm(a.name).length)[0];
+  if (!hit) return false;
+  const key = hit.p.url.match(/(?:design|file)\/([^/?]+)/)[1];
+  if (key === currentKey) { console.log(`${ts()} ${gray(text)} ${cyan(`→ already in ${hit.name}`)}`); return true; }
+  try { await fetch(`${CDP}/json/activate/${hit.p.id}`); } catch {}
+  console.log(`${ts()} ${gray(text)} ${cyan(`→ switched to ${hit.name}`)}`);
+  if (!DRY) await followOpenFile().catch((err) => console.log(`${ts()} ${red('✗ ' + err.message)}`));
+  return true;
+}
+
+// Whisper sometimes turns noise into "ke ke ke ke …". Drop such lines.
+function isGarbage(text) {
+  const words = text.toLowerCase().match(/[\p{L}\p{N}']+/gu) || [];
+  if (words.length < 8) return false;
+  return new Set(words).size / words.length < 0.2;
+}
+
+// ─── Design runner: one Claude Code session per Figma file ───
+// A new file gets a new session, so nothing the agent learned about the old
+// file (names, ids, "work in file X") carries over.
+const sessions = new Map(); // file key -> { id, started }
 const DESIGN_RULES = `You are in CALL MODE: the user is talking in a video call and you design in Figma for them.
 Use figma-cli from this repo through Bash (node src/index.js …). FIGMA_FILE is already set in the env, so every command hits the right file.
+Work ONLY in that file. Never set or change FIGMA_FILE, never pick another file, never script the browser or Chrome yourself. Call mode switches files for the user. If the user asks for something in another file or for something outside the canvas, say in one sentence that you cannot do it.
 Follow the figma-cli rules in CLAUDE.md. Be fast: as few tool calls as possible, no explanations, no questions.
 After creating something, select it and scroll the viewport to it with: node src/index.js eval "(async () => { const n = await figma.getNodeByIdAsync('ID'); figma.currentPage.selection = [n]; figma.viewport.scrollAndZoomIntoView([n]); return 'ok' })()"
 Figma runs in Google Chrome (Browser Mode). Never run daemon, connect or setup commands and never open the Figma app. If a command fails with a connection error, stop and say so in one sentence.
@@ -177,18 +210,25 @@ End with ONE short sentence saying what you made.`;
 
 async function runDesign(command) {
   await followOpenFile();
+  const key = FIXED_FILE ? process.env.FIGMA_FILE : currentKey;
+  if (!sessions.has(key)) sessions.set(key, { id: randomUUID(), started: false });
+  const s = sessions.get(key);
   const argv = [
     '--model', DESIGN_MODEL, '--strict-mcp-config', '--disable-slash-commands',
-    '--allowedTools', 'Bash(node src/index.js:*)', 'Bash(figma-cli:*)', 'Read',
+    // No user/project settings: their broad Bash allow rules would let the
+    // agent run anything (it once scripted Chrome and set FIGMA_FILE itself).
+    // Only the tools below are allowed, everything else is denied in -p mode.
+    '--setting-sources', '',
+    '--allowedTools', 'Bash(node src/index.js:*)', 'Bash(figma-cli:*)', 'Read', 'Write(/tmp/**)',
     // Connection is handled by call mode itself. The agent must never restart,
     // reconnect or launch anything (that is how the Figma app popped up once).
     '--disallowedTools', 'Bash(node src/index.js daemon:*)', 'Bash(node src/index.js connect:*)',
     'Bash(figma-cli daemon:*)', 'Bash(figma-cli connect:*)', 'Bash(open:*)',
     '--append-system-prompt', DESIGN_RULES,
-    sessionStarted ? '--resume' : '--session-id', SESSION,
+    s.started ? '--resume' : '--session-id', s.id,
   ];
   const j = await claude(argv, command, { cwd: REPO });
-  sessionStarted = true;
+  s.started = true;
   return j.result;
 }
 
@@ -249,6 +289,8 @@ async function classify(text) {
 let armedUntil = 0;
 
 async function onUtterance(text, meta = '') {
+  if (isGarbage(text)) return;
+  if (await trySwitchFile(text)) return;
   const m = text.match(WAKE);
   if (m) {
     const command = text.slice(m.index + m[0].length).trim();
