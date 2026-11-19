@@ -83,6 +83,10 @@ async function callAnthropicStreaming(messages, apiKey, { onText } = {}) {
             if (onText) onText(event.delta.text);
           } else if (event.delta.type === 'input_json_delta') {
             currentBlock.input += event.delta.partial_json;
+          } else if (event.delta.type === 'thinking_delta') {
+            currentBlock.thinking = (currentBlock.thinking || '') + event.delta.thinking;
+          } else if (event.delta.type === 'signature_delta') {
+            currentBlock.signature = (currentBlock.signature || '') + event.delta.signature;
           }
           break;
 
@@ -229,7 +233,7 @@ async function dispatchTool(name, input) {
 
 // ─── Tool-use loop ───
 
-async function toolLoop(userInput, history, apiKey) {
+export async function toolLoop(userInput, history, apiKey) {
   history.push({ role: 'user', content: userInput });
   for (let turn = 0; turn < 20; turn++) {
     let streamedText = '';
