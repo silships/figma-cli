@@ -19,18 +19,20 @@
  *
  * Env: CALL_MODEL, CALL_CLASSIFIER_MODEL, CALL_WHISPER_MODEL, CALL_LANG, CALL_WAKE (regex)
  */
-import { spawn, execSync } from 'node:child_process';
+import { spawn, execSync, execFileSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { realpathSync } from 'node:fs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(__dirname, '../..');
 const DESIGN_MODEL = process.env.CALL_MODEL || 'sonnet';      // complex jobs
 const SIMPLE_MODEL = process.env.CALL_SIMPLE_MODEL || 'haiku'; // simple jobs: faster, less usage
 // Wake-word commands skip the classifier, so a quick pattern sorts them.
-const looksSimple = (t) => t.length < 90 && !/variation|variant|redesign|layout|landing|dashboard|page|screen|component|style|cool|better|improve|creative|look/i.test(t);
+const looksSimple = (t) => t.length < 90 && !/variation|variant|redesign|layout|landing|dashboard|page|site|webseite|hero|screen|component|style|cool|better|improve|creative|look/i.test(t);
 
 // Env for every claude call: never an API key, so it always bills the plan.
 const planEnv = () => { const e = { ...process.env, MAX_THINKING_TOKENS: '0' }; delete e.ANTHROPIC_API_KEY; delete e.ANTHROPIC_AUTH_TOKEN; return e; };
@@ -50,6 +52,55 @@ function claude(argv, prompt, { cwd } = {}) {
       } catch { rej(new Error(`claude exited ${code}: ${(err || out).slice(0, 300)}`)); }
     });
   });
+}
+
+// A claude process that stays alive between messages (stream-json in and out).
+// Saves the ~1.5 s process start of every `claude -p` call. The model can be
+// switched per message with a set_model control request.
+class LiveClaude {
+  constructor(argv, { cwd, maxTurns = Infinity } = {}) {
+    this.argv = argv; this.cwd = cwd; this.maxTurns = maxTurns;
+    this.p = null; this.waiters = []; this.turns = 0; this.model = null; this.queue = Promise.resolve();
+  }
+  start() {
+    this.p = spawn('claude', ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', ...this.argv],
+      { cwd: this.cwd, env: planEnv(), stdio: ['pipe', 'pipe', 'pipe'] });
+    this.turns = 0; this.model = null;
+    let err = '';
+    this.p.stderr.on('data', (d) => { err = (err + d).slice(-500); });
+    createInterface({ input: this.p.stdout }).on('line', (l) => {
+      let d; try { d = JSON.parse(l); } catch { return; }
+      if (d.type === 'result' || d.type === 'control_response') this.waiters.shift()?.res(d);
+    });
+    const p = this.p;
+    p.on('close', (code) => {
+      if (this.p === p) this.p = null;
+      for (const w of this.waiters.splice(0)) w.rej(new Error(`claude stopped (${code}) ${err.trim()}`));
+    });
+  }
+  send(obj) {
+    if (!this.p) this.start();
+    return new Promise((res, rej) => { this.waiters.push({ res, rej }); this.p.stdin.write(JSON.stringify(obj) + '\n'); });
+  }
+  // One message at a time per process.
+  ask(text, model) {
+    const run = async () => {
+      if (this.p && this.turns >= this.maxTurns) this.stop();
+      if (!this.p) this.start();
+      if (model && model !== this.model) {
+        await this.send({ type: 'control_request', request_id: randomUUID(), request: { subtype: 'set_model', model } });
+        this.model = model;
+      }
+      const r = await this.send({ type: 'user', message: { role: 'user', content: text } });
+      this.turns++;
+      if (r.is_error) throw new Error(r.result || 'claude error');
+      return r.result;
+    };
+    const next = this.queue.then(run, run);
+    this.queue = next.catch(() => {});
+    return next;
+  }
+  stop() { if (this.p) { const p = this.p; this.p = null; p.stdin.end(); p.kill(); } }
 }
 
 const PY = process.env.CALL_PYTHON || `${process.env.HOME}/.local/pipx/venvs/mlx-whisper/bin/python`;
@@ -198,45 +249,102 @@ function isGarbage(text) {
   return new Set(words).size / words.length < 0.2;
 }
 
-// ─── Design runner: one Claude Code session per Figma file ───
-// A new file gets a new session, so nothing the agent learned about the old
+// ─── Design runner: one live Claude process per Figma file ───
+// A new file gets a new process, so nothing the agent learned about the old
 // file (names, ids, "work in file X") carries over.
-const sessions = new Map(); // file key -> { id, started }
-const DESIGN_RULES = `You are in CALL MODE: the user is talking in a video call and you design in Figma for them.
-Use figma-cli from this repo through Bash (node src/index.js …). FIGMA_FILE is already set in the env, so every command hits the right file.
+//
+// The agent runs in its own folder OUTSIDE the home folder. Claude Code loads
+// every CLAUDE.md from the working folder upwards, so inside ~/ it would read
+// the user's private ~/CLAUDE.md plus the 44 KB repo CLAUDE.md. Here it only
+// gets the lean figma-cli agent rules (src/lib/agent-rules.js) and the call
+// mode rules below: less usage per command, and nothing private in the prompt.
+const CLI_ENTRY = resolve(REPO, 'src/index.js');
+// No shell: code with newlines or quotes reaches eval unchanged.
+const figmaCli = (...a) => execFileSync('node', [CLI_ENTRY, ...a], { env: process.env, encoding: 'utf-8', timeout: 15000 }).trim();
+// os.tmpdir() is outside the home folder on macOS (/var/folders/…) and Linux (/tmp).
+const AGENT_DIR = resolve(realpathSync(tmpdir()), 'figma-call-agent');
+const DESIGN_RULES = `# Call mode
+
+You are in CALL MODE: the user is talking in a video call and you design in Figma for them.
+The figma-cli command is \`figma-cli\`. FIGMA_FILE is already set in the env, so every command hits the right file.
 Work ONLY in that file. Never set or change FIGMA_FILE, never pick another file, never script the browser or Chrome yourself. Call mode switches files for the user. If the user asks for something in another file or for something outside the canvas, say in one sentence that you cannot do it.
-Follow the figma-cli rules in CLAUDE.md. Be fast: as few tool calls as possible (ideally one read, one write), no explanations, no questions.
-For longer scripts use the Write tool to /tmp/<name>.js, then run node src/index.js eval --file /tmp/<name>.js. Shell redirects like cat > file are blocked.
+Be fast: as few tool calls as possible (ideally one read, one write), no explanations, no questions.
+Every message starts with a short overview of the canvas (top-level nodes with id, size and position, and the selection). Use it instead of reading the canvas again. "it", "that" and "them" usually mean the selection or the last thing you made.
+Big JSX (websites, screens) goes into ONE Write to ./<name>.jsx (your current folder, nothing else is writable), then figma-cli render --file ./<name>.jsx. Never write the same JSX twice. Longer eval scripts: Write ./<name>.js, then figma-cli eval --file ./<name>.js.
+Do not polish afterwards with extra eval calls unless the render output shows a real problem. Shell redirects like cat > file are blocked.
 When the user names a number ("four variations"), make exactly that many.
-After creating something, select it and scroll the viewport to it with: node src/index.js eval "(async () => { const n = await figma.getNodeByIdAsync('ID'); figma.currentPage.selection = [n]; figma.viewport.scrollAndZoomIntoView([n]); return 'ok' })()"
+Variations of an existing frame: clone it and change colors, text styles or layout on the clones. Keep text readable (strong contrast).
+After creating something, select it and scroll the viewport to it with: figma-cli eval "(async () => { const ns = await Promise.all(['ID1','ID2'].map(i => figma.getNodeByIdAsync(i))); figma.currentPage.selection = ns; figma.viewport.scrollAndZoomIntoView(ns); return 'ok' })()"
 Figma runs in Google Chrome (Browser Mode). Never run daemon, connect or setup commands and never open the Figma app. If a command fails with a connection error, stop and say so in one sentence.
 Never overlap new nodes with existing ones. Never delete nodes the user did not ask to delete.
-End with ONE short sentence saying what you made.`;
+Websites and landing pages: build ONE desktop frame 1440 wide with auto layout sections stacked top to bottom (navbar, hero with headline and call to action, features, social proof or pricing, footer) in a single render call. Use real looking copy that fits the request, never lorem ipsum. Use lucide icons, no emojis. Give every text w="fill" inside fill parents so nothing clips. To rebuild an existing website from its URL use figma-cli recreate-url "<url>".
+End with ONE short sentence saying what you made. No lists, no notes about errors you worked around.
+`;
 
+async function prepareAgentDir() {
+  const { mkdirSync, writeFileSync } = await import('node:fs');
+  const { RULES_BODY } = await import(resolve(REPO, 'src/lib/agent-rules.js'));
+  mkdirSync(AGENT_DIR, { recursive: true });
+  writeFileSync(`${AGENT_DIR}/CLAUDE.md`, `${DESIGN_RULES}\n${RULES_BODY}\n`);
+}
+await prepareAgentDir();
+
+const DESIGN_ARGV = [
+  '--model', DESIGN_MODEL, '--strict-mcp-config', '--disable-slash-commands',
+  // Only these tools exist for the agent. Without this it spent 8 s on ToolSearch and ls.
+  '--tools', 'Bash,Read,Write',
+  // No user/project settings: their broad Bash allow rules would let the
+  // agent run anything (it once scripted Chrome and set FIGMA_FILE itself).
+  // Only the tools below are allowed, everything else is denied in -p mode.
+  '--setting-sources', '',
+  // No extended thinking: in the logs it cost 5-6 s per turn for simple canvas edits.
+  '--settings', JSON.stringify({ alwaysThinkingEnabled: false }),
+  // File writes only inside the agent folder (its cwd), Bash only for figma-cli.
+  '--permission-mode', 'acceptEdits',
+  '--allowedTools', 'Bash(figma-cli:*)', 'Read', 'Write',
+  // Connection is handled by call mode itself. The agent must never restart,
+  // reconnect or launch anything (that is how the Figma app popped up once).
+  '--disallowedTools', 'Bash(figma-cli daemon:*)', 'Bash(figma-cli connect:*)', 'Bash(figma-cli setup:*)', 'Bash(open:*)',
+];
+const agents = new Map(); // file key -> LiveClaude
+// Long sessions grow the context of every turn. Start fresh after 25 commands.
+const agentFor = (key) => {
+  if (!agents.has(key)) agents.set(key, new LiveClaude(DESIGN_ARGV, { cwd: AGENT_DIR, maxTurns: 25 }));
+  return agents.get(key);
+};
+
+// Short canvas overview for the prompt: saves the agent a read turn and tells
+// it what "it" and "that" refer to. One eval, about 0.2 s.
+const CANVAS_JS = `(() => {
+  const r = (n) => Math.round(n);
+  const top = figma.currentPage.children.slice(-40).map(n => n.name + ' [' + n.id + '] ' + n.type + ' ' + r(n.width) + 'x' + r(n.height) + ' at ' + r(n.x) + ',' + r(n.y));
+  const sel = figma.currentPage.selection.map(n => n.name + ' [' + n.id + ']');
+  return 'Page "' + figma.currentPage.name + '", ' + figma.currentPage.children.length + ' top-level nodes' + (figma.currentPage.children.length > 40 ? ' (last 40 shown)' : '') + ':\\n' + top.join('\\n') + '\\nSelection: ' + (sel.join(', ') || 'none');
+})()`;
+function canvasOverview() {
+  try {
+    return figmaCli('eval', CANVAS_JS);
+  } catch { return '(canvas overview not available)'; }
+}
+
+const notes = []; // things call mode did on its own (undo), told to the agent with the next request
 async function runDesign(command, model = DESIGN_MODEL) {
   await followOpenFile();
   const key = FIXED_FILE ? process.env.FIGMA_FILE : currentKey;
-  if (!sessions.has(key)) sessions.set(key, { id: randomUUID(), started: false });
-  const s = sessions.get(key);
-  const argv = [
-    '--model', model, '--strict-mcp-config', '--disable-slash-commands',
-    // No user/project settings: their broad Bash allow rules would let the
-    // agent run anything (it once scripted Chrome and set FIGMA_FILE itself).
-    // Only the tools below are allowed, everything else is denied in -p mode.
-    '--setting-sources', '',
-    // No extended thinking: in the logs it cost 5-6 s per turn for simple canvas edits.
-    '--settings', JSON.stringify({ alwaysThinkingEnabled: false }),
-    '--allowedTools', 'Bash(node src/index.js:*)', 'Bash(figma-cli:*)', 'Read', 'Write(/tmp/**)',
-    // Connection is handled by call mode itself. The agent must never restart,
-    // reconnect or launch anything (that is how the Figma app popped up once).
-    '--disallowedTools', 'Bash(node src/index.js daemon:*)', 'Bash(node src/index.js connect:*)',
-    'Bash(figma-cli daemon:*)', 'Bash(figma-cli connect:*)', 'Bash(open:*)',
-    '--append-system-prompt', DESIGN_RULES,
-    s.started ? '--resume' : '--session-id', s.id,
-  ];
-  const j = await claude(argv, command, { cwd: REPO });
-  s.started = true;
-  return j.result;
+  const note = notes.length ? `Since your last reply: ${notes.splice(0).join(' ')}\n\n` : '';
+  const prompt = `${note}Canvas now:\n${canvasOverview()}\n\nRequest: ${command}`;
+  return agentFor(key).ask(prompt, model);
+}
+
+// "undo" / "mach das rückgängig" runs figma-cli undo directly, no model.
+const UNDO = /^\W*(?:(?:hey\s+)?figma[\s,]*)?(?:please\s+)?(?:undo(?: that| this| it)?|rückgängig|mach (?:das |es )?rückgängig)\W*$/i;
+function runUndo() {
+  const t0 = Date.now();
+  try {
+    const out = figmaCli('undo').split('\n').filter(Boolean).join(', ').replace(/\s+/g, ' ');
+    notes.push(`The user said "undo" and call mode ran figma-cli undo: ${out}`);
+    console.log(`${ts()} ${green('✓')} ${out} ${gray(`(${((Date.now() - t0) / 1000).toFixed(1)} s)`)}`);
+  } catch (err) { console.log(`${ts()} ${red('✗ undo failed: ' + (err.stderr || err.message).toString().trim().split('\n').pop())}`); }
 }
 
 // ─── Command queue: one design job at a time, in spoken order ───
@@ -283,19 +391,31 @@ A request is often split over two sentences ("Hey, can you please create" then "
 
 The sentences come from speech-to-text and contain mishearings. Read them by sound: "chat cn", "shad cn", "shit cn" = shadcn; "tailwind" may appear as "tail wind"; "Figma" may appear as "Vigma" or "Figmar". Write the corrected words into the command.
 
-For DESIGN also rate the job: "simple" = a few basic shapes, text, colors, moving, resizing, deleting or one small property change ("add five rectangles", "make it blue", "move the card left"). "complex" = variations, redesigns, whole screens or components, anything about style or taste ("make it look cooler", "four new variations").
+For DESIGN also rate the job: "simple" = a few basic shapes, text, colors, moving, resizing, deleting or one small property change ("add five rectangles", "make it blue", "move the card left"). "complex" = variations, redesigns, websites, landing pages, whole screens or components, anything about style or taste ("make it look cooler", "four new variations").
 
 Reply with JSON only: {"action":"DESIGN","level":"simple|complex","command":"<the instruction, self-contained, resolved with context>"} or {"action":"IGNORE"}`;
 
+// Live classifier process. Every message carries its own context (earlier
+// sentences), so the process restarts every 20 sentences to keep turns small.
+const classifier = new LiveClaude([
+  '--model', CLASSIFIER_MODEL, '--tools', '', '--strict-mcp-config', '--disable-slash-commands',
+  '--no-session-persistence', '--setting-sources', '', '--system-prompt', CLASSIFIER_PROMPT,
+], { cwd: AGENT_DIR, maxTurns: 20 });
+
 async function classify(text) {
   const prompt = `Earlier sentences:\n${recent.map((s) => '- ' + s).join('\n') || '(none)'}\n\nLatest sentence:\n${text}`;
-  const j = await claude([
-    '--model', CLASSIFIER_MODEL, '--tools', '', '--strict-mcp-config', '--disable-slash-commands',
-    '--no-session-persistence', '--setting-sources', '', '--system-prompt', CLASSIFIER_PROMPT,
-  ], prompt, { cwd: '/tmp' });
-  const json = (j.result || '').match(/\{[\s\S]*\}/);
+  const result = await classifier.ask(prompt);
+  const json = (result || '').match(/\{[\s\S]*\}/);
   return json ? JSON.parse(json[0]) : { action: 'IGNORE' };
 }
+
+// Pre-filter without a model: small talk with no design word never reaches
+// the classifier. Kept generous on purpose: a false "maybe" only costs one
+// classifier call, a false "no" loses a command.
+const DESIGN_WORDS = /\b(add|create|make|draw|design|build|put|place|insert|generate|duplicate|copy|clone|delete|remove|move|resize|rename|change|turn|swap|replace|align|center|arrange|group|darker|lighter|bigger|smaller|wider|taller|round|bold|color|colou?rs?|red|blue|green|yellow|orange|purple|pink|black|white|gr[ae]y|dark|light|rectangles?|circles?|squares?|shapes?|frames?|buttons?|cards?|navbar|header|footer|sidebar|icons?|text|title|font|images?|logo|layout|grid|variables?|tokens?|styles?|components?|variants?|variations?|pages?|screens?|dashboard|website|webpage|site|landing|homepage|hero|section|webseite\\w*|shadcn|tailwind|figma|canvas|animat\w*|erstell\w*|mach\w*|füg\w*|zeichne\w*|lösch\w*|verschieb\w*|änder\w*|farbe\w*|rot|blau|grün|gelb|schwarz|weiß|rechteck\w*|kreis\w*|karte\w*|seite\w*|eins|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|one|two|three|four|five|six|seven|eight|nine|ten|\d+)\b/i;
+const maybeDesign = (text) => DESIGN_WORDS.test(text) ||
+  // An unfinished earlier sentence ("can you please create") may continue here.
+  (recent.length > 0 && DESIGN_WORDS.test(recent[recent.length - 1]) && !/[.!?]$/.test(recent[recent.length - 1]));
 
 // ─── Wake word handling ───
 let armedUntil = 0;
@@ -303,6 +423,7 @@ let armedUntil = 0;
 async function onUtterance(text, meta = '') {
   if (isGarbage(text)) return;
   if (await trySwitchFile(text)) return;
+  if (UNDO.test(text)) { console.log(`${ts()} ${gray(text)} ${cyan('→ undo')}`); return DRY ? undefined : runUndo(); }
   const m = text.match(WAKE);
   if (m) {
     const command = text.slice(m.index + m[0].length).trim();
@@ -315,7 +436,10 @@ async function onUtterance(text, meta = '') {
     armedUntil = 0;
     return enqueue(text);
   }
-  if (AUTO) {
+  if (AUTO && !maybeDesign(text)) {
+    recent.push(text);
+    if (recent.length > 6) recent.shift();
+  } else if (AUTO) {
     try {
       const verdict = await classify(text);
       recent.push(text);
