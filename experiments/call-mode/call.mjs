@@ -500,6 +500,8 @@ Return IGNORE for: greetings, small talk, questions about the call or the other 
 
 A request is often split over two sentences ("Hey, can you please create" then "four new variations for speaker 1"). If the latest sentence continues an unfinished earlier one, combine them and keep every number and name from both. Only combine when the earlier sentence breaks off before naming what to do. A complete earlier request was already carried out: never repeat it in the new command.
 
+Corrections ("no sorry, I meant green", "nein, lieber größer", "actually make it five") change what was JUST made. Write an edit of that result ("Make the four squares you just added green instead of purple."), never a new create. For a different count, say how many to add or remove.
+
 Deleting: copy the user's target words exactly ("delete the buttons" stays "Delete the buttons."). Never add names of things from earlier sentences to a delete command, and never turn "clear everything" or "start over" into a list of things.
 
 The sentences come from speech-to-text and contain mishearings. Read them by sound: "chat cn", "shad cn", "shit cn" = shadcn; "tailwind" may appear as "tail wind"; "Figma" may appear as "Vigma" or "Figmar". Write the corrected words into the command.
