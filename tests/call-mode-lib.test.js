@@ -53,3 +53,11 @@ describe('call mode: switch file by name', () => {
   it('ignores unknown names', () => assert.strictEqual(matchFileTab('open the Marketing file', pages), null));
   it('ignores non-Figma tabs', () => assert.strictEqual(matchFileTab('open the new tab file', pages), null));
 });
+
+import { isWipeAll } from '../experiments/call-mode/lib.mjs';
+describe('call mode: vague wipe is blocked', () => {
+  for (const t of ['Clear the whole canvas, let\'s start over.', 'Delete everything.', 'Lösch alles.', 'Mach die ganze Seite leer.', 'Remove all of it please', 'Let\'s start over.'])
+    it(`blocks "${t}"`, () => assert.ok(isWipeAll(t)));
+  for (const t of ['Delete the buttons.', 'Delete all the variations you created.', 'Remove all red rectangles.', 'Lösch alle Kreise.', 'Delete what you just made.', 'Make all buttons blue.', 'Add a page title.'])
+    it(`allows "${t}"`, () => assert.ok(!isWipeAll(t)));
+});

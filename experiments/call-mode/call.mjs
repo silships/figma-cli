@@ -26,7 +26,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { tmpdir, homedir } from 'node:os';
 import { realpathSync, readFileSync } from 'node:fs';
-import { WAKE, UNDO, isGarbage, maybeDesign as maybeDesignIn, looksSimple, matchFileTab } from './lib.mjs';
+import { WAKE, UNDO, isWipeAll, isGarbage, maybeDesign as maybeDesignIn, looksSimple, matchFileTab } from './lib.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(__dirname, '../..');
@@ -121,6 +121,7 @@ const gray = (s) => `\x1b[90m${s}\x1b[0m`;
 const cyan = (s) => `\x1b[36m${s}\x1b[0m`;
 const green = (s) => `\x1b[32m${s}\x1b[0m`;
 const red = (s) => `\x1b[31m${s}\x1b[0m`;
+const yellow = (s) => `\x1b[33m${s}\x1b[0m`;
 const ts = () => new Date().toTimeString().slice(0, 8);
 
 const args = process.argv.slice(2);
@@ -309,6 +310,7 @@ Variations of an existing frame: clone it and change colors, text styles or layo
 Do NOT select or scroll to new nodes: call mode does that for you after your reply. Answer right after the last figma-cli command.
 Figma runs in Google Chrome (Browser Mode). Never run daemon, connect or setup commands and never open the Figma app. If a command fails with a connection error, stop and say so in one sentence.
 Never overlap new nodes with existing ones. Never delete nodes the user did not ask to delete.
+Deleting: only what the user names ("the dots", "the red rectangles", "what you just made"). Several people talk in a call, so for "delete everything", "clear the canvas" or "start over" delete NOTHING and answer in one sentence which concrete things the user can name instead.
 Websites and landing pages: build ONE desktop frame 1440 wide with auto layout sections stacked top to bottom (navbar, hero with headline and call to action, features, social proof or pricing, footer) in a single render call. Use real looking copy that fits the request, never lorem ipsum. Use lucide icons, no emojis. Give every text w="fill" inside fill parents so nothing clips. To rebuild an existing website from its URL use figma-cli recreate-url "<url>".
 End with ONE short sentence saying what you did, e.g. "I added three blue Kaufen buttons." No lists, no notes about errors you worked around, never a description of the canvas.
 `;
@@ -471,6 +473,8 @@ Return IGNORE for: greetings, small talk, questions about the call or the other 
 
 A request is often split over two sentences ("Hey, can you please create" then "four new variations for speaker 1"). If the latest sentence continues an unfinished earlier one, combine them and keep every number and name from both.
 
+Deleting: copy the user's target words exactly ("delete the buttons" stays "Delete the buttons."). Never add names of things from earlier sentences to a delete command, and never turn "clear everything" or "start over" into a list of things.
+
 The sentences come from speech-to-text and contain mishearings. Read them by sound: "chat cn", "shad cn", "shit cn" = shadcn; "tailwind" may appear as "tail wind"; "Figma" may appear as "Vigma" or "Figmar". Write the corrected words into the command.
 
 For DESIGN also rate the job: "simple" = a few basic shapes, text, colors, moving, resizing, deleting or one small property change ("add five rectangles", "make it blue", "move the card left"). "complex" = variations, redesigns, websites, landing pages, whole screens or components, anything about style or taste ("make it look cooler", "four new variations").
@@ -500,6 +504,10 @@ async function onUtterance(text, meta = '') {
   if (isGarbage(text)) return;
   if (await trySwitchFile(text)) return;
   // Undo waits in the queue: it must hit what the user saw last, not a job still running.
+  if (isWipeAll(text)) {
+    console.log(`${ts()} ${gray(text)} ${yellow('→ not deleting: say what to delete, e.g. "delete the buttons" or "delete what you just made"')}`);
+    return;
+  }
   if (UNDO.test(text)) { console.log(`${ts()} ${gray(text)} ${cyan('→ undo')}`); if (!DRY) { jobs.push({ undo: true }); pump(); } return; }
   const m = text.match(WAKE);
   if (m) {

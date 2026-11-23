@@ -74,3 +74,11 @@ export function matchFileTab(text, pages) {
   if (!hit) return null;
   return { ...hit.p, name: hit.name, key: hit.p.url.match(/(?:design|file)\/([^/?]+)/)[1] };
 }
+
+// "Delete everything" / "clear the canvas" / "lösch alles": in a call several
+// people talk, so a vague wipe never runs. Checked on the user's own words,
+// before the classifier can rewrite it into a list of concrete things.
+const WIPE_VERB = W('clear|delete|remove|wipe|erase|reset|empty|start over|start from scratch|lösch\\p{L}*|entfern\\p{L}*|leer\\p{L}*|neu anfangen|von vorne');
+const WIPE_ALL = W('everything|all|whole|entire|canvas|page|file|alles|ganze\\p{L}*|komplett|seite|start over|start from scratch|neu anfangen|von vorne');
+const WIPE_TARGET = W('(?:all|alle) (?:the )?(?:\\p{L}+ )?(?:rectangles?|circles?|dots?|buttons?|cards?|squares?|shapes?|variations?|variants?|copies|duplicates|frames?|texts?|headlines?|kreise|punkte|karten|rechtecke|buttons|varianten|kopien)|you (?:just )?(?:made|created|added)|du (?:gerade )?(?:gemacht|erstellt)');
+export const isWipeAll = (text) => WIPE_VERB.test(text) && WIPE_ALL.test(text) && !WIPE_TARGET.test(text);
