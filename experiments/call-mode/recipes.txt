@@ -1,0 +1,78 @@
+# Phrase -> figma-cli command. Proven mappings from the local-LLM chat (figmachat).
+# Use the matching command directly instead of exploring.
+remove all variables / delete all tokens / clear all variables -> figma-cli var delete-all
+list collections -> figma-cli col list
+create a variable named X with value Y -> figma-cli var create "X" --value "Y"
+find variables matching X -> figma-cli var find "X"
+import tokens from json file -> figma-cli tokens import path/to/file.json
+add tailwind palette -> figma-cli tokens tailwind
+add spacing scale -> figma-cli tokens spacing
+add radius scale -> figma-cli tokens radii
+create IDS Base design system -> figma-cli tokens ds
+create IDS Base components -> figma-cli tokens components
+check connection / what's on canvas / canvas status -> figma-cli canvas info
+set label for all buttons to X / change all button labels to X / rename button text to X -> figma-cli set text "X" --query "Button"
+set label for all badges to X -> figma-cli set text "X" --query "Badge"
+change text of node 1:23 to X -> figma-cli set text "X" --node "1:23"
+update all text matching old-text to new-text -> figma-cli set text "new-text" --query "old-text"
+annotate all buttons with X / add note 'X' to all buttons -> figma-cli annotate add "X" --query "Button"
+annotate selected with X -> figma-cli annotate add "X" --node SELECTED
+link selected to URL -> figma-cli dev link SELECTED "URL"
+import design system from md file / load DESIGN.md / use this design system -> figma-cli import <path>
+preview tokens without importing -> figma-cli tokens import-design-md <path> --print-context
+unwrap the wrapper / split this component back into N items / fix the wrapped buttons -> figma-cli unwrap "<wrapperId>"
+keep the empty wrapper after unwrapping -> figma-cli unwrap "<wrapperId>" --keep-wrapper
+create a card / add a card / I need a card -> figma-cli shadcn add card
+create 3 cards / add 3 cards with random content -> figma-cli shadcn add card --count 3
+create a button / add a button / show me a button -> figma-cli shadcn add button
+create 5 buttons / 5 button components -> figma-cli shadcn add button --count 5
+create 4 buttons using variables / 4 themed buttons / 4 buttons in figma style with tokens -> figma-cli render-batch '["<Frame bg=\"var:primary\" px={16} py={10} rounded={8} flex=\"row\" justify=\"center\" items=\"center\"><Text color=\"var:on-primary\" size={14} weight=\"medium\">Button 1</Text></Frame>", "<Frame bg=\"var:primary\" px={16} py={10} rounded={8} flex=\"row\" justify=\"center\" items=\"center\"><Text color=\"var:on-primary\" size={14} weight=\"medium\">Button 2</Text></Frame>", "<Frame bg=\"var:primary\" px={16} py={10} rounded={8} flex=\"row\" justify=\"center\" items=\"center\"><Text color=\"var:on-primary\" size={14} weight=\"medium\">Button 3</Text></Frame>", "<Frame bg=\"var:primary\" px={16} py={10} rounded={8} flex=\"row\" justify=\"center\" items=\"center\"><Text color=\"var:on-primary\" size={14} weight=\"medium\">Button 4</Text></Frame>"]' --direction row
+create N cards using the design system / N themed cards -> figma-cli render-batch '[...N Frames using var:primary, var:hairline, var:card-foreground...]' --direction row
+add an input field / show me an input -> figma-cli shadcn add input
+add a calendar / date picker -> figma-cli shadcn add calendar
+add a dialog / modal -> figma-cli shadcn add dialog
+add a toast / notification -> figma-cli shadcn add sonner
+add a popover -> figma-cli shadcn add popover
+add a command palette / cmd-k menu -> figma-cli shadcn add command
+add a sidebar / nav sidebar -> figma-cli shadcn add sidebar
+add a calendar / monthly calendar -> figma-cli shadcn add calendar
+add an alert dialog / confirmation modal -> figma-cli shadcn add alert-dialog
+add a drawer / bottom sheet -> figma-cli shadcn add drawer
+add tabs / tab switcher -> figma-cli shadcn add tabs
+add a table -> figma-cli shadcn add table
+add a navigation menu / top nav -> figma-cli shadcn add navigation-menu
+add a carousel / slider with arrows -> figma-cli shadcn add carousel
+add toggle group / formatting toolbar -> figma-cli shadcn add toggle-group
+add OTP input / pin input -> figma-cli shadcn add input-otp
+add a login form / sign-in form -> figma-cli shadcn add card input label button
+create a CUSTOM button component / mein eigenes design -> figma-cli render '<Frame ...>' --as-component
+create custom button as component / make this a component while rendering -> figma-cli render '<Frame ...>' --as-component
+create N custom button components -> figma-cli render-batch '[ ... ]' --direction row --as-component
+switch to airbnb / use airbnb theme / make this airbnb-style -> figma-cli use airbnb
+switch this card to cursor theme -> figma-cli use cursor
+apply vercel theme to selection -> figma-cli use vercel
+preview what switching to airbnb would do -> figma-cli use airbnb --dry-run
+switch the whole page to cursor -> figma-cli use cursor --all
+pin selected 16 from right / pin top-right 16/16 -> figma-cli pin top-right --offset-x 16 --offset-y 16 --node "<id>"
+pin selected 12 from right edge -> figma-cli pin right --offset 12 --node "<id>"
+pin to bottom-right corner with 24/24 -> figma-cli pin bottom-right --offset-x 24 --offset-y 24 --node "<id>"
+center this horizontally -> figma-cli pin center-x --node "<id>"
+center this vertically -> figma-cli pin center-y --node "<id>"
+center this both axes / dead-center this -> figma-cli pin center-x --node "<id>" && figma-cli pin center-y --node "<id>"
+stretch this across the parent / span full width -> figma-cli pin stretch-x --start 0 --end 0 --node "<id>"
+span this from 16 left to 16 right -> figma-cli pin stretch-x --start 16 --end 16 --node "<id>"
+make this 25% from each side / scale this 25/25 -> figma-cli pin scale-x --start "25%" --end "25%" --node "<id>"
+create a modal close button in top-right -> figma-cli render '<Frame ...><Frame position="absolute" top={12} right={12} w={24} h={24}>×</Frame></Frame>'
+overlay an element stretched across the parent -> figma-cli render '<Frame ...><Frame position="absolute" top={0} bottom={0} left={0} right={0} bg="..." /></Frame>'
+inspect this node's position spec -> figma-cli inspect "<id>"
+add autolayout to the 3 cards / make these cards vertical -> figma-cli set autolayout col --node "<id1>,<id2>,<id3>" --gap 12 --padding 24 --fill-children
+add autolayout to the last batch -> figma-cli set autolayout col --node "<recent-batch-ids>" --gap 12 --padding 24 --fill-children
+make these horizontal with gap 16 / lay these out as row -> figma-cli set autolayout row --node "<ids>" --gap 16 --fill-children
+center children inside cards -> figma-cli set autolayout col --node "<ids>" --align center
+distribute buttons evenly -> figma-cli set autolayout row --node "<ids>" --align space-between
+make the row wrap on overflow -> figma-cli set autolayout row --node "<ids>" --gap 16 --wrap
+create a wallpaper / make a gradient wallpaper / generate a mesh gradient / mesh background / aurora background / blossom-style background -> figma-cli gradient mesh "#A,#B,#C" --size 1920x1080
+wallpaper from these colors / gradient from colors X Y Z -> figma-cli gradient mesh "#X,#Y,#Z" --size 1920x1080
+fill this frame with a mesh gradient / make selected frame a wallpaper -> figma-cli gradient mesh "#A,#B,#C" --apply-to SELECTED
+rebuild this gradient from image / extract gradient from image / match this background image -> figma-cli gradient extract <path> --apply-to SELECTED
+match this mesh / complex gradient image -> figma-cli gradient extract <path> --mode mesh --apply-to SELECTED

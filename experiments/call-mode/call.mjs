@@ -24,8 +24,8 @@ import { createInterface } from 'node:readline';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { tmpdir } from 'node:os';
-import { realpathSync } from 'node:fs';
+import { tmpdir, homedir } from 'node:os';
+import { realpathSync, readFileSync } from 'node:fs';
 import { WAKE, UNDO, isGarbage, maybeDesign as maybeDesignIn, looksSimple, matchFileTab } from './lib.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -259,6 +259,26 @@ async function trySwitchFile(text) {
 const CLI_ENTRY = resolve(REPO, 'src/index.js');
 // No shell: code with newlines or quotes reaches eval unchanged.
 const figmaCli = (...a) => execFileSync('node', [CLI_ENTRY, ...a], { env: process.env, encoding: 'utf-8', timeout: 15000 }).trim();
+
+// Call mode's own reads and selections go straight to the daemon over HTTP
+// (a few ms) instead of starting the CLI (about 100 ms each). Only when the
+// daemon is bound to the target file; otherwise the CLI rebinds it.
+const DAEMON = `http://127.0.0.1:${process.env.DAEMON_PORT || 3456}`;
+const daemonToken = () => { try { return readFileSync(`${homedir()}/.figma-ds-cli/.daemon-token`, 'utf-8').trim(); } catch { return null; } };
+async function figmaEval(code) {
+  const key = FIXED_FILE ? process.env.FIGMA_FILE : currentKey;
+  try {
+    const token = daemonToken();
+    const h = await (await fetch(`${DAEMON}/health`, { headers: token ? { 'X-Daemon-Token': token } : {}, signal: AbortSignal.timeout(1000) })).json();
+    if (token && key && String(h.fileUrl || '').includes(key)) {
+      const r = await (await fetch(`${DAEMON}/exec`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Daemon-Token': token }, body: JSON.stringify({ action: 'eval', code }), signal: AbortSignal.timeout(15000) })).json();
+      if (r.error) throw new Error(r.error);
+      return r.result;
+    }
+  } catch {}
+  const out = figmaCli('eval', code).split('\n').pop();
+  try { return JSON.parse(out); } catch { return out; }
+}
 // os.tmpdir() is outside the home folder on macOS (/var/folders/…) and Linux (/tmp).
 const AGENT_DIR = resolve(realpathSync(tmpdir()), 'figma-call-agent');
 const DESIGN_RULES = `# Call mode
@@ -286,7 +306,7 @@ Variables and tokens: figma-cli tokens preset shadcn (shadcn), figma-cli tokens 
 Components: figma-cli node to-component <id> (one per node). Variant sets: figma-cli variants from <ids> --property State --values Default,Hover --name Button.
 When you recolor or restyle a node whose name states the old look ("Red Rectangle 1"), rename it to match.
 Variations of an existing frame: clone it and change colors, text styles or layout on the clones. Keep text readable (strong contrast).
-After creating something, select it and scroll the viewport to it with: figma-cli eval "(async () => { const ns = await Promise.all(['ID1','ID2'].map(i => figma.getNodeByIdAsync(i))); figma.currentPage.selection = ns; figma.viewport.scrollAndZoomIntoView(ns); return 'ok' })()"
+Do NOT select or scroll to new nodes: call mode does that for you after your reply. Answer right after the last figma-cli command.
 Figma runs in Google Chrome (Browser Mode). Never run daemon, connect or setup commands and never open the Figma app. If a command fails with a connection error, stop and say so in one sentence.
 Never overlap new nodes with existing ones. Never delete nodes the user did not ask to delete.
 Websites and landing pages: build ONE desktop frame 1440 wide with auto layout sections stacked top to bottom (navbar, hero with headline and call to action, features, social proof or pricing, footer) in a single render call. Use real looking copy that fits the request, never lorem ipsum. Use lucide icons, no emojis. Give every text w="fill" inside fill parents so nothing clips. To rebuild an existing website from its URL use figma-cli recreate-url "<url>".
@@ -294,10 +314,13 @@ End with ONE short sentence saying what you did, e.g. "I added three blue Kaufen
 `;
 
 async function prepareAgentDir() {
-  const { mkdirSync, writeFileSync } = await import('node:fs');
+  const { mkdirSync, writeFileSync, readFileSync } = await import('node:fs');
   const { RULES_BODY } = await import(resolve(REPO, 'src/lib/agent-rules.js'));
   mkdirSync(AGENT_DIR, { recursive: true });
-  writeFileSync(`${AGENT_DIR}/CLAUDE.md`, `${RULES_BODY}\n`);
+  // recipes.txt: phrase -> command mappings proven with local models (figmachat).
+  // The agent goes straight to the right command instead of exploring.
+  const recipes = readFileSync(resolve(__dirname, 'recipes.txt'), 'utf-8');
+  writeFileSync(`${AGENT_DIR}/CLAUDE.md`, `${RULES_BODY}\n\n## Recipes\n\n${recipes}\n`);
 }
 await prepareAgentDir();
 
@@ -342,39 +365,50 @@ const CANVAS_JS = `(() => {
   const sel = figma.currentPage.selection.map(n => n.name + ' [' + n.id + ']');
   return 'Page "' + figma.currentPage.name + '", ' + figma.currentPage.children.length + ' top-level nodes' + (figma.currentPage.children.length > 40 ? ' (last 40 shown)' : '') + ':\\n' + top.join('\\n') + '\\nSelection: ' + (sel.join(', ') || 'none');
 })()`;
-function canvasOverview() {
+async function canvasOverview() {
   try {
-    return figmaCli('eval', CANVAS_JS);
+    return await figmaEval(CANVAS_JS);
   } catch { return '(canvas overview not available)'; }
 }
 
 const notes = []; // things call mode did on its own (undo), told to the agent with the next request
 // Top-level node ids before and after each job: undo removes exactly what the
 // last job added, whichever command (render or eval) the agent used.
-const pageIds = () => {
-  try { const [page, ...ids] = JSON.parse(figmaCli('eval', '[figma.currentPage.id].concat(figma.currentPage.children.map(n => n.id))').split('\n').pop()); return { page, ids }; }
+const pageIds = async () => {
+  try { const [page, ...ids] = await figmaEval('[figma.currentPage.id].concat(figma.currentPage.children.map(n => n.id))'); return { page, ids }; }
   catch { return null; }
 };
 const lastJob = new Map(); // file key -> { added: [ids], command }
 
+const DEBUG = !!process.env.CALL_DEBUG;
 async function runDesign(command, model = DESIGN_MODEL) {
+  const t0 = Date.now();
   await followOpenFile();
   const key = FIXED_FILE ? process.env.FIGMA_FILE : currentKey;
   const note = notes.length ? `Since your last reply: ${notes.splice(0).join(' ')}\n\n` : '';
-  const before = pageIds();
-  const prompt = `${note}<canvas>\n${canvasOverview()}\n</canvas>\n(Context only. Never repeat it in your answer.)\n\nRequest (do it now with figma-cli through Bash): ${command}`;
+  const before = await pageIds();
+  const prompt = `${note}<canvas>\n${await canvasOverview()}\n</canvas>\n(Context only. Never repeat it in your answer.)\n\nRequest (do it now with figma-cli through Bash): ${command}`;
+  const t1 = Date.now();
   const answer = await agentFor(key).ask(prompt, model);
-  const after = pageIds();
+  const t2 = Date.now();
+  const after = await pageIds();
   if (before && after) {
     const known = new Set(before.ids);
-    lastJob.set(key, { added: before.page === after.page ? after.ids.filter((id) => !known.has(id)) : [], command });
+    const added = before.page === after.page ? after.ids.filter((id) => !known.has(id)) : [];
+    lastJob.set(key, { added, command });
+    // Show the result: select what was added and bring it into view. Doing it
+    // here saves the agent a whole model turn (about 1 s) per command.
+    if (added.length) {
+      try { await figmaEval(`(async () => { const ns = (await Promise.all(${JSON.stringify(added)}.map(i => figma.getNodeByIdAsync(i)))).filter(Boolean); figma.currentPage.selection = ns; figma.viewport.scrollAndZoomIntoView(ns); return ns.length; })()`); } catch {}
+    }
   }
+  if (DEBUG) console.log(gray(`  timing: prepare ${t1 - t0} ms, model ${t2 - t1} ms, finish ${Date.now() - t2} ms`));
   return answer;
 }
 
 // "undo" / "mach das rückgängig": if the last job added nodes, remove exactly
 // those (no model, 0.2 s). If it only changed things, the agent reverts it.
-function runUndo() {
+async function runUndo() {
   const t0 = Date.now();
   const key = FIXED_FILE ? process.env.FIGMA_FILE : currentKey;
   const last = lastJob.get(key);
@@ -387,7 +421,7 @@ function runUndo() {
   }
   try {
     const code = `(async () => { const out = []; for (const id of ${JSON.stringify(last.added)}) { const n = await figma.getNodeByIdAsync(id); if (n && !n.removed) { out.push(n.name); n.remove(); } } return out; })()`;
-    const removed = JSON.parse(figmaCli('eval', code).split('\n').pop());
+    const removed = await figmaEval(code);
     notes.push(`The user said "undo", so call mode removed what your last request made: ${removed.join(', ')}.`);
     console.log(`${ts()} ${green('✓')} removed ${removed.join(', ')} ${gray(`(${((Date.now() - t0) / 1000).toFixed(1)} s)`)}`);
   } catch (err) { console.log(`${ts()} ${red('✗ undo failed: ' + (err.stderr || err.message).toString().trim().split('\n').pop())}`); }
@@ -410,7 +444,7 @@ async function pump() {
   if (busy || jobs.length === 0) return;
   busy = true;
   const job = jobs.shift();
-  if (job.undo) { runUndo(); busy = false; return pump(); }
+  if (job.undo) { await runUndo(); busy = false; return pump(); }
   const { command, model } = job;
   const t0 = Date.now();
   console.log(`${ts()} ${cyan('▶ ' + command)} ${gray(model)}`);
@@ -484,7 +518,9 @@ async function onUtterance(text, meta = '') {
     if (recent.length > 6) recent.shift();
   } else if (AUTO) {
     try {
+      const tc = Date.now();
       const verdict = await classify(text);
+      if (DEBUG) console.log(gray(`  timing: classifier ${Date.now() - tc} ms`));
       recent.push(text);
       if (recent.length > 6) recent.shift();
       if (verdict.action === 'DESIGN' && verdict.command) {
