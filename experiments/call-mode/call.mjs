@@ -242,12 +242,23 @@ async function followOpenFile() {
 // that tab to the front. Call mode follows the visible tab, so every later
 // command goes to that file.
 async function trySwitchFile(text) {
-  if (FIXED_FILE) return false;
   let pages;
   try { pages = (await (await fetch(`${CDP}/json`)).json()).filter((p) => p.type === 'page'); } catch { return false; }
   const hit = matchFileTab(text, pages);
   if (!hit) return false;
   const key = hit.key;
+  // With --file the pin is only the start file: a spoken switch moves it.
+  if (FIXED_FILE) {
+    if (key === process.env.FIGMA_FILE) { console.log(`${ts()} ${gray(text)} ${cyan(`→ already in ${hit.name}`)}`); return true; }
+    try { await fetch(`${CDP}/json/activate/${hit.id}`); } catch {}
+    console.log(`${ts()} ${gray(text)} ${cyan(`→ switched to ${hit.name}`)}`);
+    if (!DRY) {
+      process.env.FIGMA_FILE = key;
+      await ensureBound(key).catch((err) => console.log(`${ts()} ${red('✗ ' + err.message)}`));
+      agentFor(key).warm();
+    }
+    return true;
+  }
   if (key === currentKey) { console.log(`${ts()} ${gray(text)} ${cyan(`→ already in ${hit.name}`)}`); return true; }
   try { await fetch(`${CDP}/json/activate/${hit.id}`); } catch {}
   console.log(`${ts()} ${gray(text)} ${cyan(`→ switched to ${hit.name}`)}`);
@@ -366,7 +377,9 @@ const DESIGN_ARGV = [
 ];
 const agents = new Map(); // file key -> LiveClaude
 // Live progress, so a long job never looks frozen: "… render", "… eval".
+let lastActivity = Date.now();
 function showTool(c) {
+  lastActivity = Date.now();
   const cmd = c.input?.command || '';
   const what = c.name === 'Bash' ? (cmd.match(/figma-cli\s+([\w-]+)/)?.[1] || cmd.slice(0, 30)) : c.name === 'Write' ? 'writing the design' : c.name.toLowerCase();
   console.log(`${ts()} ${gray('  … ' + what)}`);
@@ -416,7 +429,15 @@ async function runDesign(command, model = DESIGN_MODEL) {
   const past = fresh && hist.length ? `Earlier in this call (newest last):\n${hist.map((h) => `- "${h.command}" -> ${h.answer}`).join('\n')}\n\n` : '';
   const prompt = `${past}${note}<canvas>\n${await canvasOverview()}\n</canvas>\n(Context only. Never repeat it in your answer.)\n\nRequest (do it now with figma-cli through Bash): ${command}\n${langOf(command) === 'de' ? 'Deine Antwort (ein Satz) MUSS auf Deutsch sein.' : 'Your one-sentence answer MUST be in English, even if earlier answers were German.'}`;
   const t1 = Date.now();
-  const answer = await agent.ask(prompt, model);
+  // Claude's servers sometimes take a minute or two (measured: 131 s for one
+  // red circle). Say so, so nobody in the call stares at a frozen screen.
+  lastActivity = Date.now();
+  const slow = setInterval(() => {
+    if (Date.now() - lastActivity < 15000) return;
+    lastActivity = Date.now();
+    console.log(`${ts()} ${gray('  … still waiting for Claude (its servers are slow right now)')}`);
+  }, 1000);
+  const answer = await agent.ask(prompt, model).finally(() => clearInterval(slow));
   history.set(key, [...hist, { command, answer: String(answer || '').slice(0, 200) }].slice(-6));
   const t2 = Date.now();
   const after = await pageIds();

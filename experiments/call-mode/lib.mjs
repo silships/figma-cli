@@ -60,7 +60,13 @@ export const looksSimple = (t) => t.length < 90 &&
   !/variation|variant|redesign|layout|landing|dashboard|page|site|webseite|hero|screen|component|style|cool|better|improve|creative|look|footer|header|navbar|pricing|animat|fade|stagger/i.test(t);
 
 // ─── File switch by name ───
-export const norm = (s) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]/g, '');
+// Speech-to-text writes "Call Test 2" or "Call Test Two": number words become
+// digits on both sides, so either spelling finds the tab.
+const NUMS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+  eins: 1, zwei: 2, drei: 3, vier: 4, fünf: 5, sechs: 6, sieben: 7, acht: 8, neun: 9, zehn: 10 };
+const NUM_WORD = W(Object.keys(NUMS).join('|'));
+export const norm = (s) => s.toLowerCase().replace(new RegExp(NUM_WORD.source, 'giu'), (w) => NUMS[w.toLowerCase()])
+  .normalize('NFKD').replace(/[^a-z0-9]/g, '');
 export const SWITCH_HINT = W('file|datei|switch|wechsel\\p{L}*|go to|work in|arbeite\\p{L}*|open|öffne\\p{L}*');
 
 // pages: [{ title, url, id }] of open Figma tabs. Returns the tab whose file

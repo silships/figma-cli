@@ -86,3 +86,14 @@ describe('call mode: layer commands', () => {
   for (const t of ["Let's lock it in.", 'Show me your screen.', 'Lock in the date for Friday.', 'I will hide from my boss.'])
     it(`classifier: "${t}"`, () => assert.ok(!isClearCommand(t)));
 });
+
+describe('call mode: file names with numbers', () => {
+  const pages = [
+    { type: 'page', title: 'Call Test Two – Figma', url: 'https://www.figma.com/design/yFi2/x', id: 'a' },
+    { type: 'page', title: 'CLI-Test – Figma', url: 'https://www.figma.com/design/x4y/x', id: 'b' },
+  ];
+  for (const t of ["Let's switch to the Call Test 2 file.", 'Wechsel mal in die Datei Call Test Two.', 'Wechsel in die Datei Call Test zwei'])
+    it(`"${t}" -> Call Test Two`, () => assert.strictEqual(matchFileTab(t, pages)?.name, 'Call Test Two'));
+  it('"go back to the CLI test file" -> CLI-Test', () => assert.strictEqual(matchFileTab('Okay, go back to the CLI test file.', pages)?.name, 'CLI-Test'));
+  it('no switch without a file name', () => assert.strictEqual(matchFileTab('I opened a file yesterday that was really slow.', pages), null));
+});
