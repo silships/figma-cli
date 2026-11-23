@@ -58,19 +58,24 @@ function claude(argv, prompt, { cwd } = {}) {
 // Saves the ~1.5 s process start of every `claude -p` call. The model can be
 // switched per message with a set_model control request.
 class LiveClaude {
-  constructor(argv, { cwd, maxTurns = Infinity } = {}) {
-    this.argv = argv; this.cwd = cwd; this.maxTurns = maxTurns;
+  constructor(argv, { cwd, maxTurns = Infinity, onTool } = {}) {
+    this.argv = argv; this.cwd = cwd; this.maxTurns = maxTurns; this.onTool = onTool;
     this.p = null; this.waiters = []; this.turns = 0; this.model = null; this.queue = Promise.resolve();
   }
   start() {
     this.p = spawn('claude', ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', ...this.argv],
       { cwd: this.cwd, env: planEnv(), stdio: ['pipe', 'pipe', 'pipe'] });
-    this.turns = 0; this.model = null;
+    this.turns = 0;
+    const mi = this.argv.indexOf('--model');
+    this.model = mi >= 0 ? this.argv[mi + 1] : null; // started with this model, no set_model needed
     let err = '';
     this.p.stderr.on('data', (d) => { err = (err + d).slice(-500); });
     createInterface({ input: this.p.stdout }).on('line', (l) => {
       let d; try { d = JSON.parse(l); } catch { return; }
       if (d.type === 'result' || d.type === 'control_response') this.waiters.shift()?.res(d);
+      else if (d.type === 'assistant' && this.onTool) {
+        for (const c of d.message?.content || []) if (c.type === 'tool_use') this.onTool(c);
+      }
     });
     const p = this.p;
     p.on('close', (code) => {
@@ -99,6 +104,13 @@ class LiveClaude {
     const next = this.queue.then(run, run);
     this.queue = next.catch(() => {});
     return next;
+  }
+  // Start the process and run one tiny turn, so the first real command does
+  // not pay for the start (measured: first command 10 s, later ones 4-6 s).
+  warm() {
+    if (this.p || this.warming) return this.warming;
+    this.warming = this.ask('Reply with OK only. Do not run any tool.').catch(() => {}).finally(() => { this.warming = null; });
+    return this.warming;
   }
   stop() { if (this.p) { const p = this.p; this.p = null; p.stdin.end(); p.kill(); } }
 }
@@ -238,7 +250,10 @@ async function trySwitchFile(text) {
   if (key === currentKey) { console.log(`${ts()} ${gray(text)} ${cyan(`→ already in ${hit.name}`)}`); return true; }
   try { await fetch(`${CDP}/json/activate/${hit.p.id}`); } catch {}
   console.log(`${ts()} ${gray(text)} ${cyan(`→ switched to ${hit.name}`)}`);
-  if (!DRY) await followOpenFile().catch((err) => console.log(`${ts()} ${red('✗ ' + err.message)}`));
+  if (!DRY) {
+    await followOpenFile().catch((err) => console.log(`${ts()} ${red('✗ ' + err.message)}`));
+    agentFor(currentKey).warm();
+  }
   return true;
 }
 
@@ -266,13 +281,21 @@ const AGENT_DIR = resolve(realpathSync(tmpdir()), 'figma-call-agent');
 const DESIGN_RULES = `# Call mode
 
 You are in CALL MODE: the user is talking in a video call and you design in Figma for them.
-The figma-cli command is \`figma-cli\`. FIGMA_FILE is already set in the env, so every command hits the right file.
+You CAN edit the open Figma file: run the \`figma-cli\` command with the Bash tool. It is installed and already connected. There is no MCP server and you need none.
+Everything you need is in this file. Do not run ls, do not read other files, do not explore. Go straight to the figma-cli command. FIGMA_FILE is already set in the env, so every command hits the right file.
 Work ONLY in that file. Never set or change FIGMA_FILE, never pick another file, never script the browser or Chrome yourself. Call mode switches files for the user. If the user asks for something in another file or for something outside the canvas, say in one sentence that you cannot do it.
 Be fast: as few tool calls as possible (ideally one read, one write), no explanations, no questions.
 Every message starts with a short overview of the canvas (top-level nodes with id, size and position, and the selection). Use it instead of reading the canvas again. "it", "that" and "them" usually mean the selection or the last thing you made.
 Big JSX (websites, screens) goes into ONE Write to ./<name>.jsx (your current folder, nothing else is writable), then figma-cli render --file ./<name>.jsx. Never write the same JSX twice. Longer eval scripts: Write ./<name>.js, then figma-cli eval --file ./<name>.js.
 Do not polish afterwards with extra eval calls unless the render output shows a real problem. Shell redirects like cat > file are blocked.
 When the user names a number ("four variations"), make exactly that many.
+"N cards / buttons / rectangles" = N separate top-level nodes, one render-batch call with N items. Never one wrapper frame holding them.
+Create new nodes only with figma-cli render or render-batch, never with eval. eval is for reading and for changing existing nodes.
+Exact syntax (copy it, every element is a JSX string):
+  figma-cli render-batch '["<Frame name=\\"Box 1\\" w={120} h={120} bg=\\"#ef4444\\" rounded={8} />","<Frame name=\\"Box 2\\" w={120} h={120} bg=\\"#ef4444\\" rounded={8} />"]' --direction row
+  Circle: <Ellipse name=\\"Dot\\" w={80} h={80} bg=\\"#facc15\\" />   Text: <Text size={18} weight=\\"bold\\" color=\\"#111\\">Hi</Text> (weight is a word: regular, medium, semibold, bold)
+  Big designs: one Write to ./x.jsx with <Frame …>…</Frame>, then figma-cli render --file ./x.jsx
+When you recolor or restyle a node whose name states the old look ("Red Rectangle 1"), rename it to match.
 Variations of an existing frame: clone it and change colors, text styles or layout on the clones. Keep text readable (strong contrast).
 After creating something, select it and scroll the viewport to it with: figma-cli eval "(async () => { const ns = await Promise.all(['ID1','ID2'].map(i => figma.getNodeByIdAsync(i))); figma.currentPage.selection = ns; figma.viewport.scrollAndZoomIntoView(ns); return 'ok' })()"
 Figma runs in Google Chrome (Browser Mode). Never run daemon, connect or setup commands and never open the Figma app. If a command fails with a connection error, stop and say so in one sentence.
@@ -285,7 +308,7 @@ async function prepareAgentDir() {
   const { mkdirSync, writeFileSync } = await import('node:fs');
   const { RULES_BODY } = await import(resolve(REPO, 'src/lib/agent-rules.js'));
   mkdirSync(AGENT_DIR, { recursive: true });
-  writeFileSync(`${AGENT_DIR}/CLAUDE.md`, `${DESIGN_RULES}\n${RULES_BODY}\n`);
+  writeFileSync(`${AGENT_DIR}/CLAUDE.md`, `${RULES_BODY}\n`);
 }
 await prepareAgentDir();
 
@@ -305,11 +328,20 @@ const DESIGN_ARGV = [
   // Connection is handled by call mode itself. The agent must never restart,
   // reconnect or launch anything (that is how the Figma app popped up once).
   '--disallowedTools', 'Bash(figma-cli daemon:*)', 'Bash(figma-cli connect:*)', 'Bash(figma-cli setup:*)', 'Bash(open:*)',
+  // Call mode rules in the system prompt (Haiku once ignored them in CLAUDE.md
+  // and claimed it could not edit Figma). CLAUDE.md holds the figma-cli rules.
+  '--append-system-prompt', DESIGN_RULES,
 ];
 const agents = new Map(); // file key -> LiveClaude
+// Live progress, so a long job never looks frozen: "… render", "… eval".
+function showTool(c) {
+  const cmd = c.input?.command || '';
+  const what = c.name === 'Bash' ? (cmd.match(/figma-cli\s+([\w-]+)/)?.[1] || cmd.slice(0, 30)) : c.name === 'Write' ? 'writing the design' : c.name.toLowerCase();
+  console.log(`${ts()} ${gray('  … ' + what)}`);
+}
 // Long sessions grow the context of every turn. Start fresh after 25 commands.
 const agentFor = (key) => {
-  if (!agents.has(key)) agents.set(key, new LiveClaude(DESIGN_ARGV, { cwd: AGENT_DIR, maxTurns: 25 }));
+  if (!agents.has(key)) agents.set(key, new LiveClaude(DESIGN_ARGV, { cwd: AGENT_DIR, maxTurns: 25, onTool: showTool }));
   return agents.get(key);
 };
 
@@ -328,22 +360,48 @@ function canvasOverview() {
 }
 
 const notes = []; // things call mode did on its own (undo), told to the agent with the next request
+// Top-level node ids before and after each job: undo removes exactly what the
+// last job added, whichever command (render or eval) the agent used.
+const pageIds = () => {
+  try { const [page, ...ids] = JSON.parse(figmaCli('eval', '[figma.currentPage.id].concat(figma.currentPage.children.map(n => n.id))').split('\n').pop()); return { page, ids }; }
+  catch { return null; }
+};
+const lastJob = new Map(); // file key -> { added: [ids], command }
+
 async function runDesign(command, model = DESIGN_MODEL) {
   await followOpenFile();
   const key = FIXED_FILE ? process.env.FIGMA_FILE : currentKey;
   const note = notes.length ? `Since your last reply: ${notes.splice(0).join(' ')}\n\n` : '';
-  const prompt = `${note}Canvas now:\n${canvasOverview()}\n\nRequest: ${command}`;
-  return agentFor(key).ask(prompt, model);
+  const before = pageIds();
+  const prompt = `${note}Canvas now:\n${canvasOverview()}\n\nRequest (do it now with figma-cli through Bash): ${command}`;
+  const answer = await agentFor(key).ask(prompt, model);
+  const after = pageIds();
+  if (before && after) {
+    const known = new Set(before.ids);
+    lastJob.set(key, { added: before.page === after.page ? after.ids.filter((id) => !known.has(id)) : [], command });
+  }
+  return answer;
 }
 
-// "undo" / "mach das rückgängig" runs figma-cli undo directly, no model.
+// "undo" / "mach das rückgängig": if the last job added nodes, remove exactly
+// those (no model, 0.2 s). If it only changed things, the agent reverts it.
 const UNDO = /^\W*(?:(?:hey\s+)?figma[\s,]*)?(?:please\s+)?(?:undo(?: that| this| it)?|rückgängig|mach (?:das |es )?rückgängig)\W*$/i;
 function runUndo() {
   const t0 = Date.now();
+  const key = FIXED_FILE ? process.env.FIGMA_FILE : currentKey;
+  const last = lastJob.get(key);
+  if (!last) { console.log(`${ts()} ${gray('nothing to undo yet')}`); return; }
+  lastJob.delete(key);
+  if (!last.added.length) {
+    // The last job changed existing nodes: let the agent put them back.
+    jobs.unshift({ command: `Undo your last change exactly ("${last.command}"): put every node you changed back to how it was before. Do not remove or add anything else.`, model: SIMPLE_MODEL });
+    return;
+  }
   try {
-    const out = figmaCli('undo').split('\n').filter(Boolean).join(', ').replace(/\s+/g, ' ');
-    notes.push(`The user said "undo" and call mode ran figma-cli undo: ${out}`);
-    console.log(`${ts()} ${green('✓')} ${out} ${gray(`(${((Date.now() - t0) / 1000).toFixed(1)} s)`)}`);
+    const code = `(async () => { const out = []; for (const id of ${JSON.stringify(last.added)}) { const n = await figma.getNodeByIdAsync(id); if (n && !n.removed) { out.push(n.name); n.remove(); } } return out; })()`;
+    const removed = JSON.parse(figmaCli('eval', code).split('\n').pop());
+    notes.push(`The user said "undo", so call mode removed what your last request made: ${removed.join(', ')}.`);
+    console.log(`${ts()} ${green('✓')} removed ${removed.join(', ')} ${gray(`(${((Date.now() - t0) / 1000).toFixed(1)} s)`)}`);
   } catch (err) { console.log(`${ts()} ${red('✗ undo failed: ' + (err.stderr || err.message).toString().trim().split('\n').pop())}`); }
 }
 
@@ -363,7 +421,9 @@ function enqueue(command, level) {
 async function pump() {
   if (busy || jobs.length === 0) return;
   busy = true;
-  const { command, model } = jobs.shift();
+  const job = jobs.shift();
+  if (job.undo) { runUndo(); busy = false; return pump(); }
+  const { command, model } = job;
   const t0 = Date.now();
   console.log(`${ts()} ${cyan('▶ ' + command)} ${gray(model)}`);
   try {
@@ -423,7 +483,8 @@ let armedUntil = 0;
 async function onUtterance(text, meta = '') {
   if (isGarbage(text)) return;
   if (await trySwitchFile(text)) return;
-  if (UNDO.test(text)) { console.log(`${ts()} ${gray(text)} ${cyan('→ undo')}`); return DRY ? undefined : runUndo(); }
+  // Undo waits in the queue: it must hit what the user saw last, not a job still running.
+  if (UNDO.test(text)) { console.log(`${ts()} ${gray(text)} ${cyan('→ undo')}`); if (!DRY) { jobs.push({ undo: true }); pump(); } return; }
   const m = text.match(WAKE);
   if (m) {
     const command = text.slice(m.index + m[0].length).trim();
@@ -455,12 +516,32 @@ async function onUtterance(text, meta = '') {
   console.log(`${ts()} ${gray(text + meta)}`);
 }
 
+// Warm both processes while the user is still talking.
+async function warmUp() {
+  if (DRY) return;
+  if (AUTO) classifier.warm();
+  try {
+    await followOpenFile();
+    agentFor(FIXED_FILE ? process.env.FIGMA_FILE : currentKey).warm();
+  } catch {}
+}
+const HOW = AUTO ? 'Talk normally, design requests are picked up by themselves.' : 'Start a sentence with "Figma" to design.';
+
 // ─── Text mode (test without mic) ───
 if (args.includes('--text')) {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
-  console.log('Text mode. Type sentences as if spoken. Only lines with "Figma" run.\n');
+  console.log(`Text mode. Type sentences as if spoken. ${HOW}\n`);
+  warmUp();
   let chain = Promise.resolve();
   rl.on('line', (line) => { chain = chain.then(() => onUtterance(line.trim())); });
+  // Piped input (tests): when it ends, finish the queue, stop claude and exit.
+  rl.on('close', async () => {
+    await chain;
+    while (busy || jobs.length) await new Promise((r) => setTimeout(r, 300));
+    classifier.stop();
+    for (const a of agents.values()) a.stop();
+    process.exit(0);
+  });
 } else {
   // ─── Mic mode ───
   let mic = args[args.indexOf('--mic') + 1];
@@ -480,12 +561,13 @@ if (args.includes('--text')) {
   }
 
   console.log(gray('Loading whisper model…'));
+  warmUp();
   const py = spawn(PY, [resolve(__dirname, 'listener.py'), mic], { stdio: ['ignore', 'pipe', 'inherit'] });
   let chain = Promise.resolve();
   createInterface({ input: py.stdout }).on('line', (line) => {
     let ev;
     try { ev = JSON.parse(line); } catch { return; }
-    if (ev.type === 'ready') console.log(green(`\nListening. Start a sentence with "Figma" to design. Ctrl+C to stop.\n`));
+    if (ev.type === 'ready') console.log(green(`\nListening. ${HOW} Ctrl+C to stop.\n`));
     else if (ev.type === 'error') console.log(red(ev.message));
     else if (ev.type === 'utterance') chain = chain.then(() => onUtterance(ev.text, ` (${ev.transcribe_ms} ms)`));
   });

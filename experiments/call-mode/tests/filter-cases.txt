@@ -1,0 +1,26 @@
+IGNORE|Hi Anna, good to see you.
+IGNORE|How was your weekend?
+IGNORE|We went hiking near Munich, it was beautiful.
+IGNORE|Today we want to talk about the new design system.
+IGNORE|Last week we built the pricing page in Figma.
+IGNORE|Next week we will do dark mode.
+IGNORE|I really like rounded corners in general.
+IGNORE|Can you hear me okay?
+IGNORE|Let me share my screen.
+IGNORE|Did you see the email from Marco?
+DESIGN|How about we add five red rectangles?
+DESIGN|Make the button bigger.
+DESIGN|Mach mal drei blaue Kreise.
+DESIGN|Can we make the card darker?
+DESIGN|Hmm, they should be green.
+DESIGN|Let's design a landing page for a bike shop called Spoke.
+DESIGN|Please add all the chat cn variables.
+DESIGN|Erstelle zwei Pricing Cards im Stil von Speaker 1.
+IGNORE|Hey, can you please create
+DESIGN|four new variations for speaker one with different colors.
+DESIGN|Delete all the variations you created.
+IGNORE|That looks great, thanks!
+DESIGN|Put a navbar on top of the page.
+IGNORE|Haha yes, the coffee there is amazing.
+DESIGN|Can you turn the hero image into a component?
+IGNORE|I think we have five minutes left.

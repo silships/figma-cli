@@ -831,7 +831,11 @@ export class FigmaClient {
     if (m) return `<Frame${m[2]}></Frame>`;
     // A lone <Instance .../> ("place three cards side by side") is built inside
     // a temporary hugging frame that is dissolved again, see UNWRAP_ROOT.
-    if (/^<Instance\b[\s\S]*\/>$/.test(t)) return `<Frame name="${UNWRAP_NAME}" flex="row" hug="both">${t}</Frame>`;
+    // The same goes for a lone <Ellipse/> ("three yellow circles"), <Icon/>,
+    // <Line/> or <Text>…</Text>: they used to fail with "must start with <Frame>".
+    if (/^<(Instance|Ellipse|Icon|Line)\b[^]*\/>$/.test(t) || /^<Text\b[^]*<\/Text>$/.test(t)) {
+      return `<Frame name="${UNWRAP_NAME}" flex="row" hug="both">${t}</Frame>`;
+    }
     return jsx;
   }
 
@@ -1335,7 +1339,14 @@ export class FigmaClient {
       extrabold: 'Extra Bold', ultrabold: 'Extra Bold',
       black: 'Black', heavy: 'Black',
     };
-    const base = map[String(weight || 'regular').toLowerCase()] || 'Regular';
+    // CSS numbers (weight={600}) and spellings like "semi-bold" / "Extra Bold"
+    // used to fall back to Regular without a word.
+    const NUM = { 100: 'Thin', 200: 'Extra Light', 300: 'Light', 400: 'Regular', 500: 'Medium', 600: 'Semi Bold', 700: 'Bold', 800: 'Extra Bold', 900: 'Black' };
+    const raw = String(weight ?? 'regular').trim();
+    const n = Number(raw);
+    const base = Number.isFinite(n) && raw !== ''
+      ? NUM[Math.min(900, Math.max(100, Math.round(n / 100) * 100))]
+      : map[raw.toLowerCase().replace(/[^a-z]/g, '')] || 'Regular';
     const isItalic = italic === true || italic === 'true';
     if (isItalic) return base === 'Regular' ? 'Italic' : base + ' Italic';
     return base;
