@@ -333,6 +333,7 @@ After switching a mode or changing fills under text, run figma-cli a11y contrast
 Grouping, wrapping or replacing nodes inside a frame keeps their place in the layer order: figma.group(nodes, parent, parent.children.indexOf(nodes[0])), and a replacement goes to the old index with parent.insertChild(index, node). Inside auto layout the order is the visual order.
 Names repeat: an instance has the name of its component. "The button in the card" is the node INSIDE the card. Never move a component or component set into another frame (it is the master), use or move its instance instead.
 Turning a node INSIDE a frame into a component set: the set goes on the page next to that frame, and an instance of the default variant takes the node's old place (same index) in the frame. The frame never loses the element.
+Team library components ("the button from our library", "use the card from the IDS library"): figma-cli library use "<name>" [--from "<library>"] [--variant "size=large"] [--into <frameId>]. Run figma-cli library search "<word>" first only when the name is unclear.
 Components: figma-cli node to-component <id> (one per node). Variant sets: figma-cli variants from <ids> --property State --values Default,Hover --name Button.
 When you recolor or restyle a node whose name states the old look ("Red Rectangle 1"), rename it to match.
 Variations of an existing frame: clone it and change colors, text styles or layout on the clones. Keep text readable (strong contrast).
@@ -432,9 +433,10 @@ async function runDesign(command, model = DESIGN_MODEL) {
   // Claude's servers sometimes take a minute or two (measured: 131 s for one
   // red circle). Say so, so nobody in the call stares at a frozen screen.
   lastActivity = Date.now();
+  let gap = 15000; // first notice after 15 s, then once a minute
   const slow = setInterval(() => {
-    if (Date.now() - lastActivity < 15000) return;
-    lastActivity = Date.now();
+    if (Date.now() - lastActivity < gap) return;
+    lastActivity = Date.now(); gap = 60000;
     console.log(`${ts()} ${gray('  … still waiting for Claude (its servers are slow right now)')}`);
   }, 1000);
   const answer = await agent.ask(prompt, model).finally(() => clearInterval(slow));

@@ -72,6 +72,8 @@ Helpers available inside \`eval\` (they handle the Figma pitfalls for you):
 - Styles by name: \`<Frame effectStyle="shadow/small">\`, \`<Text textStyle="Body/Medium">\`.
 - Existing components, any page: \`<Instance component="Button" variant="variant=danger, size=large" text="Delete" />\`
   (\`text\` relabels the first text layer, \`tint="var:accent"\` recolors an icon instance).
+- Components from a TEAM LIBRARY ("use the button from our library"): \`figma-cli library search "button"\`,
+  then \`figma-cli library use "Button" --variant "size=large" --into <frameId>\` (\`--from "<library>"\` to pick one).
 - A component text or style whose font is not installed is switched to Inter
   automatically and reported as a \`note:\` line. You do not need to fix fonts.
 - Images from the web: \`<Frame image="https://..." imageScale="fill|fit" .../>\` or

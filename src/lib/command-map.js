@@ -7,7 +7,7 @@ export const ALL = [
   'setup', 'variables', 'daemon', 'tokens', 'gradient', 'create', 'url-tools',
   'config', 'canvas-ops', 'render', 'export-eval', 'analyze', 'a11y',
   'node-ops', 'slots', 'figjam', 'variants', 'misc', 'extract', 'rules',
-  'snapshot', 'spec', 'instantiate', 'init', 'motion', 'comments', 'styles',
+  'snapshot', 'spec', 'instantiate', 'library', 'init', 'motion', 'comments', 'styles',
 ];
 
 /**
@@ -111,6 +111,7 @@ export const COMMAND_MODULES = {
   check: ['snapshot'],
   spec: ['spec'],
   instantiate: ['instantiate'],
+  library: ['library'],
   'init-agent': ['init'],
   motion: ['motion'],
   comments: ['comments'],

@@ -17,6 +17,7 @@ CLI that controls Figma Desktop directly. No API key needed.
 | "create a rectangle/frame" | `figma-cli render '<Frame>...'` |
 | "convert to component" | `figma-cli node to-component "ID"` |
 | "use the existing X component" / "don't rebuild, instance it" | `figma-cli instantiate "X"` |
+| "use the button from our team library" | `figma-cli library use "Button" --variant "size=large"` (`library search "button"` lists matches) |
 | "put a Button / any existing component into this frame" | `<Instance component="Button" variant="size=large" text="Save" />` inside `render` |
 | "build it on page X" | `figma-cli render --page "X" '<Frame>…'` (creates the page when missing) |
 | "make a component set with these variants" | `figma-cli render-batch '["<Frame name=\"size=small, state=hover\" …>", …]' --variant-set Button` |
