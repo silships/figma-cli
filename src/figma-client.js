@@ -147,7 +147,11 @@ export const LAYOUT_WARN_PRELUDE = `
                 // it. Warn only when every child defers, so the size is circular
                 // and Figma resolves it to the seed — a collapsed, invisible node.
                 const sizingOf = (n) => (axis === 'H' ? n.layoutSizingHorizontal : n.layoutSizingVertical);
-                const anchored = p.children.some((c) => c !== child && sizingOf(c) !== 'FILL');
+                // Stretched cards in a hug-height row are fine too: on the
+                // counter axis an auto-layout child with content sizes itself
+                // and the row takes the tallest one (equal-height cards).
+                const hasContent = (n) => !isPrimary && n.layoutMode && n.layoutMode !== 'NONE' && n.children && n.children.length > 0;
+                const anchored = p.children.some((c) => (c !== child && sizingOf(c) !== 'FILL') || hasContent(c));
                 if (anchored) continue;
                 globalThis.__layoutWarnings.push(
                   '"' + child.name + '" fills ' + (axis === 'H' ? 'width' : 'height') +

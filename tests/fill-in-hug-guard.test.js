@@ -162,6 +162,29 @@ describe('fill-in-hug: the guard logic itself', () => {
     assert.strictEqual(g.__layoutWarnings.length, 2);
   });
 
+  it('stays quiet for stretched cards with content (equal-height row)', () => {
+    const g = makeFlush();
+    const text = node('t', 'FILL', 'HUG');
+    const a = { ...node('a', 'FIXED', 'FILL'), layoutMode: 'VERTICAL', children: [text] };
+    const b = { ...node('b', 'FIXED', 'FILL'), layoutMode: 'VERTICAL', children: [node('t2', 'FILL', 'HUG')] };
+    parentOf('HORIZONTAL', 'FIXED', 'AUTO', [a, b]);
+    g.__figHugWarn(a, 'V');
+    g.__figHugWarn(b, 'V');
+    g.__figHugFlush();
+    assert.deepStrictEqual(g.__layoutWarnings, []);
+  });
+
+  it('still warns for stretched EMPTY frames (nothing sets the height)', () => {
+    const g = makeFlush();
+    const a = { ...node('a', 'FIXED', 'FILL'), layoutMode: 'NONE', children: [] };
+    const b = { ...node('b', 'FIXED', 'FILL'), layoutMode: 'NONE', children: [] };
+    parentOf('HORIZONTAL', 'AUTO', 'AUTO', [a, b]);
+    g.__figHugWarn(a, 'V');
+    g.__figHugWarn(b, 'V');
+    g.__figHugFlush();
+    assert.strictEqual(g.__layoutWarnings.length, 2);
+  });
+
   it('ignores a parent without auto-layout', () => {
     const g = makeFlush();
     const kid = node('kid', 'FILL', 'FIXED');
