@@ -64,9 +64,9 @@ describe('call mode: vague wipe is blocked', () => {
 
 import { langOf } from '../experiments/call-mode/lib.mjs';
 describe('call mode: answer language', () => {
-  for (const t of ['Mach einen gelben Kreis.', 'Und jetzt einen blauen Text mit Hallo.', 'Lösch die Buttons.', 'Erstelle zwei Karten', 'Bitte rückgängig'])
+  for (const t of ['Mach einen gelben Kreis.', 'Und jetzt einen blauen Text mit Hallo.', 'Lösch die Buttons.', 'Erstelle zwei Karten', 'Bitte rückgängig', 'Leg die Karte ganz nach vorne.', 'Setz den Kreis nach links.'])
     it(`de: "${t}"`, () => assert.strictEqual(langOf(t), 'de'));
-  for (const t of ['Now add a red square next to it.', 'Make the button bigger.', 'Add a dialog.', 'Delete the buttons.', 'Create four pricing cards for a gym called Lift.'])
+  for (const t of ['Now add a red square next to it.', 'Make the button bigger.', 'Add a dialog.', 'Delete the buttons.', 'Create four pricing cards for a gym called Lift.', 'Move the card to the front.', 'Put the logo on the left.', 'Swap the button in the card to the hover variant.'])
     it(`en: "${t}"`, () => assert.strictEqual(langOf(t), 'en'));
 });
 
@@ -77,5 +77,12 @@ describe('call mode: fast path skips the classifier', () => {
     it(`fast: "${t}"`, () => assert.ok(isClearCommand(t)));
   for (const t of ['Make sure you join the call on time.', 'Add me on LinkedIn.', 'How about we add three red rectangles?', 'Hi Anna, good to see you.',
     'I think we should make a decision soon.', 'Can you hear me?', 'We made the cards last week.'])
+    it(`classifier: "${t}"`, () => assert.ok(!isClearCommand(t)));
+});
+
+describe('call mode: layer commands', () => {
+  for (const t of ['Hide the bio layer.', 'Lock the card.', 'Group the three buttons.', 'Versteck die Ebene Bio.', 'Unlock the header please'])
+    it(`fast: "${t}"`, () => { assert.ok(isClearCommand(t)); assert.ok(maybeDesign(t)); });
+  for (const t of ["Let's lock it in.", 'Show me your screen.', 'Lock in the date for Friday.', 'I will hide from my boss.'])
     it(`classifier: "${t}"`, () => assert.ok(!isClearCommand(t)));
 });

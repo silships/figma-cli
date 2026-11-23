@@ -28,7 +28,8 @@ export const DESIGN_WORDS = W([
   'add', 'create', 'make', 'draw', 'design', 'build', 'put', 'place', 'insert', 'generate', 'duplicate', 'copy', 'clone',
   'delete', 'remove', 'move', 'resize', 'rename', 'change', 'turn', 'swap', 'replace', 'align', 'center', 'arrange', 'group',
   'fade', 'pop', 'slide', 'bounce', 'spin', 'animat\\p{L}*', 'darker', 'lighter', 'bigger', 'smaller', 'wider', 'taller',
-  'round(?:ed)?', 'bold',
+  'round(?:ed)?', 'bold', 'hide', 'unhide', 'lock', 'unlock', 'ungroup', 'layers?', 'instances?', 'auto ?layout', 'padding',
+  'gap', 'spacing', 'bind', 'collections?', 'librar(?:y|ies)', 'dark mode', 'light mode',
   // colors
   'colou?rs?', 'red', 'blue', 'green', 'yellow', 'orange', 'purple', 'pink', 'black', 'white', 'gr[ae]y', 'dark', 'light',
   // things on a canvas
@@ -40,6 +41,7 @@ export const DESIGN_WORDS = W([
   'webseite\\p{L}*', 'erstell\\p{L}*', 'mach\\p{L}*', 'füg\\p{L}*', 'zeichne\\p{L}*', 'lösch\\p{L}*', 'verschieb\\p{L}*',
   'änder\\p{L}*', 'farbe\\p{L}*', 'rot\\p{L}*', 'blau\\p{L}*', 'grün\\p{L}*', 'gelb\\p{L}*', 'schwarz\\p{L}*', 'weiß\\p{L}*',
   'rechteck\\p{L}*', 'kreis\\p{L}*', 'karte\\p{L}*', 'seite\\p{L}*', 'knopf\\p{L}*', 'größer', 'kleiner', 'dunkler', 'heller',
+  'versteck\\p{L}*', 'blende\\p{L}*', 'sperr\\p{L}*', 'entsperr\\p{L}*', 'gruppier\\p{L}*', 'ebene\\p{L}*', 'bibliothek\\p{L}*',
   // numbers
   'eins', 'zwei', 'drei', 'vier', 'fünf', 'sechs', 'sieben', 'acht', 'neun', 'zehn',
   'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', '\\d+',
@@ -85,7 +87,7 @@ export const isWipeAll = (text) => WIPE_VERB.test(text) && WIPE_ALL.test(text) &
 
 // Language of a spoken command, for the answer: 'de' or 'en'. Haiku kept
 // answering in German after one German command, even to English ones.
-const GERMAN = W('und|der|die|das|ein|eine|einen|mach\\p{L}*|erstell\\p{L}*|füg\\p{L}*|bitte|jetzt|mit|auf|größer|kleiner|lösch\\p{L}*|änder\\p{L}*|zeig\\p{L}*|nicht|noch|auch|ist|sind|wie|was|dem|den|des|zu|im|ins|vom|zum|kannst|könntest|du|ich|wir|alle|alles');
+const GERMAN = W('und|der|die|das|ein|eine|einen|mach\\p{L}*|erstell\\p{L}*|füg\\p{L}*|bitte|jetzt|mit|auf|größer|kleiner|lösch\\p{L}*|änder\\p{L}*|zeig\\p{L}*|nicht|noch|auch|ist|sind|wie|was|dem|den|des|zu|im|ins|vom|zum|kannst|könntest|du|ich|wir|alle|alles|nach|vor|vorne|hinten|ganz|oben|unten|links|rechts|neben|über|unter|für|von|mal|doch|leg\\p{L}*|setz\\p{L}*|zieh\\p{L}*|gruppier\\p{L}*|versteck\\p{L}*|karte\\p{L}*|kreis\\p{L}*|rechteck\\p{L}*|farbe\\p{L}*|schrift\\p{L}*');
 export function langOf(text) {
   if (/[äöüß]/i.test(text)) return 'de';
   const words = text.match(/[\p{L}]+/gu) || [];
@@ -98,7 +100,12 @@ export function langOf(text) {
 // "let's" …) and name a design thing or a color. "Make sure you join" or
 // "add me on LinkedIn" do not pass and still go to the classifier.
 const LEAD = '^\\W*(?:(?:hey|ok(?:ay)?|so|hmm+|and|und|also|now|jetzt|bitte|please|can you|could you|kannst du|let\'?s|lass uns)[\\s,]+)*';
-const VERB = '(?:add|create|make|draw|design|build|put|insert|duplicate|delete|remove|move|resize|rename|change|turn|align|center|stack|fade|animate|mach\\p{L}*|erstell\\p{L}*|füg\\p{L}*|zeichne\\p{L}*|lösch\\p{L}*|entfern\\p{L}*|verschieb\\p{L}*|änder\\p{L}*|dupliziere?)';
+const VERB = '(?:add|create|make|swap|draw|design|build|put|insert|duplicate|delete|remove|move|resize|rename|change|turn|align|center|stack|fade|animate|mach\\p{L}*|erstell\\p{L}*|füg\\p{L}*|zeichne\\p{L}*|lösch\\p{L}*|entfern\\p{L}*|verschieb\\p{L}*|änder\\p{L}*|dupliziere?)';
 const FAST_START = new RegExp(`${LEAD}${VERB}(?![\\p{L}])`, 'iu');
 const THING = W('rectangles?|circles?|squares?|dots?|shapes?|frames?|buttons?|cards?|navbar|header|footer|sidebar|icons?|text|title|headline|images?|logo|grid|components?|them|it|that|this|those|these|rechteck\\p{L}*|kreis\\p{L}*|punkt\\p{L}*|karte\\p{L}*|knopf\\p{L}*|text\\p{L}*|überschrift\\p{L}*|bild\\p{L}*|sie|es|das|die|red|blue|green|yellow|orange|purple|pink|black|white|gr[ae]y|bigger|smaller|darker|lighter|rot\\p{L}*|blau\\p{L}*|grün\\p{L}*|gelb\\p{L}*|schwarz\\p{L}*|weiß\\p{L}*|größer|kleiner|dunkler|heller');
-export const isClearCommand = (text) => FAST_START.test(text) && THING.test(text) && text.length < 160;
+// Layer verbs ("hide", "lock" …) only with a real layer noun: "lock it in"
+// or "show me your screen" are conversation, not commands.
+const LAYER_START = new RegExp(`${LEAD}(?:hide|unhide|lock|unlock|group|ungroup|versteck\\p{L}*|blende\\p{L}*|sperr\\p{L}*|entsperr\\p{L}*|gruppier\\p{L}*)(?![\\p{L}])`, 'iu');
+const LAYER_THING = W('layers?|ebene\\p{L}*|groups?|gruppe\\p{L}*|frames?|cards?|buttons?|texts?|titles?|headlines?|images?|icons?|rectangles?|circles?|shapes?|navbar|header|footer|sidebar|sections?|components?|instances?|karte\\p{L}*|bild\\p{L}*|rechteck\\p{L}*|kreis\\p{L}*');
+export const isClearCommand = (text) => text.length < 160 &&
+  ((FAST_START.test(text) && THING.test(text)) || (LAYER_START.test(text) && LAYER_THING.test(text)));

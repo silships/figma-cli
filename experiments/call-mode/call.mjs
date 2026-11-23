@@ -316,6 +316,11 @@ Animation ("fade in", "slide in", "pop", "one after another", "animate"): use fi
   figma-cli motion stagger <id,id,id> --preset fade-up --step 0.15   (one after another)
   figma-cli motion add <id> --field opacity --keys "0:0, 0.4:1:ease-out"   (custom keyframes)
 Variables and tokens: figma-cli tokens preset shadcn (shadcn), figma-cli tokens tailwind, figma-cli var list, figma-cli var visualize (show colors on the canvas).
+Color variables with modes (light/dark): create every color that carries text with a partner for the text on it (primary + on-primary, background + foreground) and bind the texts to the partner.
+After switching a mode or changing fills under text, run figma-cli a11y contrast <id> in the same Bash call and fix every failing text before you answer. Check instances too (a button text inside the frame).
+Grouping, wrapping or replacing nodes inside a frame keeps their place in the layer order: figma.group(nodes, parent, parent.children.indexOf(nodes[0])), and a replacement goes to the old index with parent.insertChild(index, node). Inside auto layout the order is the visual order.
+Names repeat: an instance has the name of its component. "The button in the card" is the node INSIDE the card. Never move a component or component set into another frame (it is the master), use or move its instance instead.
+Turning a node INSIDE a frame into a component set: the set goes on the page next to that frame, and an instance of the default variant takes the node's old place (same index) in the frame. The frame never loses the element.
 Components: figma-cli node to-component <id> (one per node). Variant sets: figma-cli variants from <ids> --property State --values Default,Hover --name Button.
 When you recolor or restyle a node whose name states the old look ("Red Rectangle 1"), rename it to match.
 Variations of an existing frame: clone it and change colors, text styles or layout on the clones. Keep text readable (strong contrast).
@@ -489,11 +494,11 @@ const recent = []; // last sentences of the conversation, for context
 
 const CLASSIFIER_PROMPT = `You listen to one person's side of a video call. They are a designer who has a tool that draws in Figma. Most sentences are normal conversation and must be IGNORED.
 
-Return DESIGN when the latest sentence asks for, proposes or suggests a CONCRETE action in Figma: create, change, move, recolor, delete, arrange or style something on the canvas, OR work with variables, tokens, colors, styles, components, pages or a design system (e.g. "add the shadcn variables", "show the colors", "make this a component"). The phrasing does not matter: commands, "let's …", "how about we …", "can we …", "we could …" and "maybe add …" all count as long as it names what to draw or change. Examples: "Mach mal sechs Rechtecke", "Make the button bigger", "Let's put a navbar on top", "So how about we design five red rectangles?", "Can we make the card darker?", "Hmm, they should be blue".
+Return DESIGN when the latest sentence asks for, proposes or suggests a CONCRETE action in Figma: create, change, move, recolor, delete, arrange or style something on the canvas, OR work with layers (hide, show, lock, unlock, group, rename, reorder, auto layout, padding, gap), variables, tokens, modes, colors, styles, components, instances, variants, libraries, pages or a design system (e.g. "add the shadcn variables", "show the colors", "make this a component", "hide the bio layer", "lock the card", "switch it to dark mode"). The phrasing does not matter: commands, "let's …", "how about we …", "can we …", "we could …" and "maybe add …" all count as long as it names what to draw or change. Examples: "Mach mal sechs Rechtecke", "Make the button bigger", "Let's put a navbar on top", "So how about we design five red rectangles?", "Can we make the card darker?", "Hmm, they should be blue".
 
 Return IGNORE for: greetings, small talk, questions about the call or the other person, talking ABOUT design without naming a concrete thing ("today we want to design something", "I like rounded corners in general"), past events ("we built that in Figma last week"), plans for another day ("next week we do dark mode") and anything unclear.
 
-A request is often split over two sentences ("Hey, can you please create" then "four new variations for speaker 1"). If the latest sentence continues an unfinished earlier one, combine them and keep every number and name from both.
+A request is often split over two sentences ("Hey, can you please create" then "four new variations for speaker 1"). If the latest sentence continues an unfinished earlier one, combine them and keep every number and name from both. Only combine when the earlier sentence breaks off before naming what to do. A complete earlier request was already carried out: never repeat it in the new command.
 
 Deleting: copy the user's target words exactly ("delete the buttons" stays "Delete the buttons."). Never add names of things from earlier sentences to a delete command, and never turn "clear everything" or "start over" into a list of things.
 
