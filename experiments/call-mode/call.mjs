@@ -26,7 +26,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { tmpdir, homedir } from 'node:os';
 import { realpathSync, readFileSync } from 'node:fs';
-import { WAKE, UNDO, isWipeAll, isGarbage, maybeDesign as maybeDesignIn, looksSimple, matchFileTab } from './lib.mjs';
+import { WAKE, UNDO, isWipeAll, langOf, isGarbage, maybeDesign as maybeDesignIn, looksSimple, matchFileTab } from './lib.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(__dirname, '../..');
@@ -69,9 +69,12 @@ class LiveClaude {
     this.model = mi >= 0 ? this.argv[mi + 1] : null; // started with this model, no set_model needed
     let err = '';
     this.p.stderr.on('data', (d) => { err = (err + d).slice(-500); });
+    // Waiters belong to ONE process: when an old process exits after a
+    // restart it must not reject the new process's waiters (lost a command once).
+    const waiters = this.waiters = [];
     createInterface({ input: this.p.stdout }).on('line', (l) => {
       let d; try { d = JSON.parse(l); } catch { return; }
-      if (d.type === 'result' || d.type === 'control_response') this.waiters.shift()?.res(d);
+      if (d.type === 'result' || d.type === 'control_response') waiters.shift()?.res(d);
       else if (d.type === 'assistant' && this.onTool) {
         for (const c of d.message?.content || []) if (c.type === 'tool_use') this.onTool(c);
       }
@@ -79,7 +82,7 @@ class LiveClaude {
     const p = this.p;
     p.on('close', (code) => {
       if (this.p === p) this.p = null;
-      for (const w of this.waiters.splice(0)) w.rej(new Error(`claude stopped (${code}) ${err.trim()}`));
+      for (const w of waiters.splice(0)) w.rej(new Error(`claude stopped (${code}) ${err.trim()}`));
     });
   }
   send(obj) {
@@ -134,7 +137,15 @@ if (FIXED_FILE) {
   if (!want || want.startsWith('--')) { console.log(red('--file needs a file key or name')); process.exit(1); }
   process.env.FIGMA_FILE = want;
   const cli = resolve(__dirname, '../../src/index.js');
-  const bound = execSync(`node "${cli}" eval 'figma.root.name + " (" + figma.fileKey + ")"'`, { encoding: 'utf-8' }).trim().split('\n').pop();
+  let bound;
+  try {
+    bound = execSync(`node "${cli}" eval 'figma.root.name + " (" + figma.fileKey + ")"'`, { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'] }).trim().split('\n').pop();
+  } catch (err) { bound = String(err.stdout || err.stderr || err.message).trim().split('\n').pop(); }
+  // Stop right here when the pinned file is not open: every command would fail.
+  if (!/\(([^)]+)\)$/.test(bound) || /✗|No open Figma file|No Figma design file/.test(bound)) {
+    console.log(red(`Figma file "${want}" is not open. ${bound.replace(/^✗\s*/, '')}`));
+    process.exit(1);
+  }
   console.log(`Figma file: ${bound}`);
 }
 // Refuse to start unless claude is logged in with the plan (not an API key).
@@ -312,7 +323,7 @@ Figma runs in Google Chrome (Browser Mode). Never run daemon, connect or setup c
 Never overlap new nodes with existing ones. Never delete nodes the user did not ask to delete.
 Deleting: only what the user names ("the dots", "the red rectangles", "what you just made"). Several people talk in a call, so for "delete everything", "clear the canvas" or "start over" delete NOTHING and answer in one sentence which concrete things the user can name instead.
 Websites and landing pages: build ONE desktop frame 1440 wide with auto layout sections stacked top to bottom (navbar, hero with headline and call to action, features, social proof or pricing, footer) in a single render call. Use real looking copy that fits the request, never lorem ipsum. Use lucide icons, no emojis. Give every text w="fill" inside fill parents so nothing clips. To rebuild an existing website from its URL use figma-cli recreate-url "<url>".
-End with ONE short sentence saying what you did, e.g. "I added three blue Kaufen buttons." No lists, no notes about errors you worked around, never a description of the canvas.
+End with ONE short sentence saying what you did, e.g. "I added three blue Kaufen buttons." Write that sentence in the language of the CURRENT request (German request -> German, English -> English). No lists, no notes about errors you worked around, never a description of the canvas.
 `;
 
 async function prepareAgentDir() {
@@ -355,7 +366,7 @@ function showTool(c) {
 }
 // Long sessions grow the context of every turn. Start fresh after 25 commands.
 const agentFor = (key) => {
-  if (!agents.has(key)) agents.set(key, new LiveClaude(DESIGN_ARGV, { cwd: AGENT_DIR, maxTurns: 25, onTool: showTool }));
+  if (!agents.has(key)) agents.set(key, new LiveClaude(DESIGN_ARGV, { cwd: AGENT_DIR, maxTurns: Number(process.env.CALL_MAX_TURNS) || 25, onTool: showTool }));
   return agents.get(key);
 };
 
@@ -381,6 +392,7 @@ const pageIds = async () => {
   catch { return null; }
 };
 const lastJob = new Map(); // file key -> { added: [ids], command }
+const history = new Map(); // file key -> last 6 { command, answer }
 
 const DEBUG = !!process.env.CALL_DEBUG;
 async function runDesign(command, model = DESIGN_MODEL) {
@@ -389,9 +401,16 @@ async function runDesign(command, model = DESIGN_MODEL) {
   const key = FIXED_FILE ? process.env.FIGMA_FILE : currentKey;
   const note = notes.length ? `Since your last reply: ${notes.splice(0).join(' ')}\n\n` : '';
   const before = await pageIds();
-  const prompt = `${note}<canvas>\n${await canvasOverview()}\n</canvas>\n(Context only. Never repeat it in your answer.)\n\nRequest (do it now with figma-cli through Bash): ${command}`;
+  // A new process (first command or restart after maxTurns) knows nothing of
+  // earlier requests: give it the last few, so "make them orange" still works.
+  const agent = agentFor(key);
+  const hist = history.get(key) || [];
+  const fresh = !agent.p || agent.turns >= agent.maxTurns;
+  const past = fresh && hist.length ? `Earlier in this call (newest last):\n${hist.map((h) => `- "${h.command}" -> ${h.answer}`).join('\n')}\n\n` : '';
+  const prompt = `${past}${note}<canvas>\n${await canvasOverview()}\n</canvas>\n(Context only. Never repeat it in your answer.)\n\nRequest (do it now with figma-cli through Bash): ${command}\n${langOf(command) === 'de' ? 'Antworte auf Deutsch.' : 'Answer in English.'}`;
   const t1 = Date.now();
-  const answer = await agentFor(key).ask(prompt, model);
+  const answer = await agent.ask(prompt, model);
+  history.set(key, [...hist, { command, answer: String(answer || '').slice(0, 200) }].slice(-6));
   const t2 = Date.now();
   const after = await pageIds();
   if (before && after) {
@@ -478,6 +497,8 @@ Deleting: copy the user's target words exactly ("delete the buttons" stays "Dele
 The sentences come from speech-to-text and contain mishearings. Read them by sound: "chat cn", "shad cn", "shit cn" = shadcn; "tailwind" may appear as "tail wind"; "Figma" may appear as "Vigma" or "Figmar". Write the corrected words into the command.
 
 For DESIGN also rate the job: "simple" = a few basic shapes, text, colors, moving, resizing, deleting or one small property change ("add five rectangles", "make it blue", "move the card left"). "complex" = variations, redesigns, websites, landing pages, whole screens or components, anything about style or taste ("make it look cooler", "four new variations").
+
+Write the command in the language the user spoke (German stays German, English stays English). Only fix mishearings.
 
 Reply with JSON only: {"action":"DESIGN","level":"simple|complex","command":"<the instruction, self-contained, resolved with context>"} or {"action":"IGNORE"}`;
 

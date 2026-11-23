@@ -82,3 +82,13 @@ const WIPE_VERB = W('clear|delete|remove|wipe|erase|reset|empty|start over|start
 const WIPE_ALL = W('everything|all|whole|entire|canvas|page|file|alles|ganze\\p{L}*|komplett|seite|start over|start from scratch|neu anfangen|von vorne');
 const WIPE_TARGET = W('(?:all|alle) (?:the )?(?:\\p{L}+ )?(?:rectangles?|circles?|dots?|buttons?|cards?|squares?|shapes?|variations?|variants?|copies|duplicates|frames?|texts?|headlines?|kreise|punkte|karten|rechtecke|buttons|varianten|kopien)|you (?:just )?(?:made|created|added)|du (?:gerade )?(?:gemacht|erstellt)');
 export const isWipeAll = (text) => WIPE_VERB.test(text) && WIPE_ALL.test(text) && !WIPE_TARGET.test(text);
+
+// Language of a spoken command, for the answer: 'de' or 'en'. Haiku kept
+// answering in German after one German command, even to English ones.
+const GERMAN = W('und|der|die|das|ein|eine|einen|mach\\p{L}*|erstell\\p{L}*|füg\\p{L}*|bitte|jetzt|mit|auf|größer|kleiner|lösch\\p{L}*|änder\\p{L}*|zeig\\p{L}*|nicht|noch|auch|ist|sind|wie|was|dem|den|des|zu|im|ins|vom|zum|kannst|könntest|du|ich|wir|alle|alles');
+export function langOf(text) {
+  if (/[äöüß]/i.test(text)) return 'de';
+  const words = text.match(/[\p{L}]+/gu) || [];
+  const de = words.filter((w) => GERMAN.test(w)).length;
+  return de >= 2 || (de >= 1 && words.length <= 3) ? 'de' : 'en';
+}

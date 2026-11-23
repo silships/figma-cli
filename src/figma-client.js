@@ -259,7 +259,13 @@ export class FigmaClient {
     }
 
     if (!page) {
-      throw new Error('No Figma design file open. Please open a design file in Figma Desktop.');
+      // Say which files ARE open, and do not send Browser Mode users to the desktop app.
+      const open = pages.filter((p) => isDesignPage(p) || isSlidesPage(p)).map((p) => `"${p.title.replace(/ [–-] Figma$/, '')}"`);
+      if (pageTitle) {
+        throw new Error(`No open Figma file matches "${pageTitle}" (FIGMA_FILE). ` +
+          (open.length ? `Open files: ${open.join(', ')}.` : 'No design file is open.'));
+      }
+      throw new Error('No Figma design file open. Open a design file in Figma (in the browser window figma-cli opened, or in the Figma Desktop app).');
     }
 
     this.pageTitle = page.title;

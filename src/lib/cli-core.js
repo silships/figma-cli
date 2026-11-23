@@ -497,6 +497,15 @@ async function ensureBrowserModeReady() {
   }
 }
 
+// True when a Figma design or slides tab answers on the CDP port.
+async function figmaTabReachable() {
+  try {
+    const r = await fetch(`http://127.0.0.1:${getCdpPort()}/json`, { signal: AbortSignal.timeout(800) });
+    const pages = await r.json();
+    return pages.some((p) => /figma\.com\/(design|file|slides)\//.test(p.url || ''));
+  } catch { return false; }
+}
+
 async function ensureDaemonRunning(maxWaitMs = 5000) {
   await ensureBrowserModeReady();
   const running = isDaemonRunning(false, true);
@@ -505,10 +514,14 @@ async function ensureDaemonRunning(maxWaitMs = 5000) {
   if (mismatched) {
     // Rebind: the daemon holds ONE CDP connection, fixed at startup.
     stopDaemon();
-  } else if (!existsSync(DAEMON_PID_FILE) && !isFigmaPatched() && !loadConfig().browser) {
+  } else if (!existsSync(DAEMON_PID_FILE) && !isFigmaPatched() && !loadConfig().browser && !(await figmaTabReachable())) {
     // Guard: only resurrect a daemon the user actually set up — either a PID file
-    // is present (idle-shutdown leaves it) or Figma is patched for Yolo Mode (so
-    // the daemon is the intended fast path even after an explicit stop).
+    // is present (idle-shutdown leaves it), Figma is patched for Yolo Mode, the
+    // config says Browser Mode, or a Figma file is reachable on the CDP port
+    // right now. The last one matters when the remembered mode is stale (an
+    // old `connect --desktop` while the user now works in Chrome): every
+    // command then fell back to the slow direct path, and render-batch failed
+    // with "fetch failed".
     return false;
   }
   try {

@@ -61,3 +61,11 @@ describe('call mode: vague wipe is blocked', () => {
   for (const t of ['Delete the buttons.', 'Delete all the variations you created.', 'Remove all red rectangles.', 'Lösch alle Kreise.', 'Delete what you just made.', 'Make all buttons blue.', 'Add a page title.'])
     it(`allows "${t}"`, () => assert.ok(!isWipeAll(t)));
 });
+
+import { langOf } from '../experiments/call-mode/lib.mjs';
+describe('call mode: answer language', () => {
+  for (const t of ['Mach einen gelben Kreis.', 'Und jetzt einen blauen Text mit Hallo.', 'Lösch die Buttons.', 'Erstelle zwei Karten', 'Bitte rückgängig'])
+    it(`de: "${t}"`, () => assert.strictEqual(langOf(t), 'de'));
+  for (const t of ['Now add a red square next to it.', 'Make the button bigger.', 'Add a dialog.', 'Delete the buttons.', 'Create four pricing cards for a gym called Lift.'])
+    it(`en: "${t}"`, () => assert.strictEqual(langOf(t), 'en'));
+});
