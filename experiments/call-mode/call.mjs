@@ -26,13 +26,12 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { realpathSync } from 'node:fs';
+import { WAKE, UNDO, isGarbage, maybeDesign as maybeDesignIn, looksSimple, matchFileTab } from './lib.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(__dirname, '../..');
 const DESIGN_MODEL = process.env.CALL_MODEL || 'sonnet';      // complex jobs
 const SIMPLE_MODEL = process.env.CALL_SIMPLE_MODEL || 'haiku'; // simple jobs: faster, less usage
-// Wake-word commands skip the classifier, so a quick pattern sorts them.
-const looksSimple = (t) => t.length < 90 && !/variation|variant|redesign|layout|landing|dashboard|page|site|webseite|hero|screen|component|style|cool|better|improve|creative|look/i.test(t);
 
 // Env for every claude call: never an API key, so it always bills the plan.
 const planEnv = () => { const e = { ...process.env, MAX_THINKING_TOKENS: '0' }; delete e.ANTHROPIC_API_KEY; delete e.ANTHROPIC_AUTH_TOKEN; return e; };
@@ -116,10 +115,6 @@ class LiveClaude {
 }
 
 const PY = process.env.CALL_PYTHON || `${process.env.HOME}/.local/pipx/venvs/mlx-whisper/bin/python`;
-// Wake word only counts at the START of a sentence ("Figma, …" / "Hey Figma …").
-// "We built it in Figma" or "Today we want to design something" never trigger.
-const WAKE = new RegExp(process.env.CALL_WAKE ||
-  '(?:^|[.!?]\\s+)\\W*(?:(?:hey|okay|ok|hi)[\\s,]+)?(?:f|v|ph)[iy]g+\\s?m[aäe]h?r?\\b[\\s,.:!?-]*', 'i');
 const FOLLOW_UP_MS = 8000; // "Figma." alone, then the command in the next sentence
 
 const gray = (s) => `\x1b[90m${s}\x1b[0m`;
@@ -234,21 +229,15 @@ async function followOpenFile() {
 // Looks for an open Figma tab whose name appears in the sentence and brings
 // that tab to the front. Call mode follows the visible tab, so every later
 // command goes to that file.
-const norm = (s) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]/g, '');
-const SWITCH_HINT = /\b(file|datei|switch|wechsel|go to|work in|arbeite|open|öffne)\b/i;
 async function trySwitchFile(text) {
-  if (FIXED_FILE || !SWITCH_HINT.test(text)) return false;
-  const said = norm(text);
+  if (FIXED_FILE) return false;
   let pages;
-  try { pages = (await (await fetch(`${CDP}/json`)).json()).filter((p) => p.type === 'page' && /figma\.com\/(design|file)\//.test(p.url)); } catch { return false; }
-  const hit = pages
-    .map((p) => ({ p, name: p.title.replace(/ [–-] Figma$/, '') }))
-    .filter(({ name }) => norm(name).length >= 3 && said.includes(norm(name)))
-    .sort((a, b) => norm(b.name).length - norm(a.name).length)[0];
+  try { pages = (await (await fetch(`${CDP}/json`)).json()).filter((p) => p.type === 'page'); } catch { return false; }
+  const hit = matchFileTab(text, pages);
   if (!hit) return false;
-  const key = hit.p.url.match(/(?:design|file)\/([^/?]+)/)[1];
+  const key = hit.key;
   if (key === currentKey) { console.log(`${ts()} ${gray(text)} ${cyan(`→ already in ${hit.name}`)}`); return true; }
-  try { await fetch(`${CDP}/json/activate/${hit.p.id}`); } catch {}
+  try { await fetch(`${CDP}/json/activate/${hit.id}`); } catch {}
   console.log(`${ts()} ${gray(text)} ${cyan(`→ switched to ${hit.name}`)}`);
   if (!DRY) {
     await followOpenFile().catch((err) => console.log(`${ts()} ${red('✗ ' + err.message)}`));
@@ -257,12 +246,6 @@ async function trySwitchFile(text) {
   return true;
 }
 
-// Whisper sometimes turns noise into "ke ke ke ke …". Drop such lines.
-function isGarbage(text) {
-  const words = text.toLowerCase().match(/[\p{L}\p{N}']+/gu) || [];
-  if (words.length < 8) return false;
-  return new Set(words).size / words.length < 0.2;
-}
 
 // ─── Design runner: one live Claude process per Figma file ───
 // A new file gets a new process, so nothing the agent learned about the old
@@ -295,13 +278,19 @@ Exact syntax (copy it, every element is a JSX string):
   figma-cli render-batch '["<Frame name=\\"Box 1\\" w={120} h={120} bg=\\"#ef4444\\" rounded={8} />","<Frame name=\\"Box 2\\" w={120} h={120} bg=\\"#ef4444\\" rounded={8} />"]' --direction row
   Circle: <Ellipse name=\\"Dot\\" w={80} h={80} bg=\\"#facc15\\" />   Text: <Text size={18} weight=\\"bold\\" color=\\"#111\\">Hi</Text> (weight is a word: regular, medium, semibold, bold)
   Big designs: one Write to ./x.jsx with <Frame …>…</Frame>, then figma-cli render --file ./x.jsx
+Animation ("fade in", "slide in", "pop", "one after another", "animate"): use figma-cli motion, never prototype frames.
+  figma-cli motion preset <id> fade-up   (presets: fade-in, fade-up, fade-down, slide-left, slide-right, pop, spin)
+  figma-cli motion stagger <id,id,id> --preset fade-up --step 0.15   (one after another)
+  figma-cli motion add <id> --field opacity --keys "0:0, 0.4:1:ease-out"   (custom keyframes)
+Variables and tokens: figma-cli tokens preset shadcn (shadcn), figma-cli tokens tailwind, figma-cli var list, figma-cli var visualize (show colors on the canvas).
+Components: figma-cli node to-component <id> (one per node). Variant sets: figma-cli variants from <ids> --property State --values Default,Hover --name Button.
 When you recolor or restyle a node whose name states the old look ("Red Rectangle 1"), rename it to match.
 Variations of an existing frame: clone it and change colors, text styles or layout on the clones. Keep text readable (strong contrast).
 After creating something, select it and scroll the viewport to it with: figma-cli eval "(async () => { const ns = await Promise.all(['ID1','ID2'].map(i => figma.getNodeByIdAsync(i))); figma.currentPage.selection = ns; figma.viewport.scrollAndZoomIntoView(ns); return 'ok' })()"
 Figma runs in Google Chrome (Browser Mode). Never run daemon, connect or setup commands and never open the Figma app. If a command fails with a connection error, stop and say so in one sentence.
 Never overlap new nodes with existing ones. Never delete nodes the user did not ask to delete.
 Websites and landing pages: build ONE desktop frame 1440 wide with auto layout sections stacked top to bottom (navbar, hero with headline and call to action, features, social proof or pricing, footer) in a single render call. Use real looking copy that fits the request, never lorem ipsum. Use lucide icons, no emojis. Give every text w="fill" inside fill parents so nothing clips. To rebuild an existing website from its URL use figma-cli recreate-url "<url>".
-End with ONE short sentence saying what you made. No lists, no notes about errors you worked around.
+End with ONE short sentence saying what you did, e.g. "I added three blue Kaufen buttons." No lists, no notes about errors you worked around, never a description of the canvas.
 `;
 
 async function prepareAgentDir() {
@@ -373,7 +362,7 @@ async function runDesign(command, model = DESIGN_MODEL) {
   const key = FIXED_FILE ? process.env.FIGMA_FILE : currentKey;
   const note = notes.length ? `Since your last reply: ${notes.splice(0).join(' ')}\n\n` : '';
   const before = pageIds();
-  const prompt = `${note}Canvas now:\n${canvasOverview()}\n\nRequest (do it now with figma-cli through Bash): ${command}`;
+  const prompt = `${note}<canvas>\n${canvasOverview()}\n</canvas>\n(Context only. Never repeat it in your answer.)\n\nRequest (do it now with figma-cli through Bash): ${command}`;
   const answer = await agentFor(key).ask(prompt, model);
   const after = pageIds();
   if (before && after) {
@@ -385,7 +374,6 @@ async function runDesign(command, model = DESIGN_MODEL) {
 
 // "undo" / "mach das rückgängig": if the last job added nodes, remove exactly
 // those (no model, 0.2 s). If it only changed things, the agent reverts it.
-const UNDO = /^\W*(?:(?:hey\s+)?figma[\s,]*)?(?:please\s+)?(?:undo(?: that| this| it)?|rückgängig|mach (?:das |es )?rückgängig)\W*$/i;
 function runUndo() {
   const t0 = Date.now();
   const key = FIXED_FILE ? process.env.FIGMA_FILE : currentKey;
@@ -469,13 +457,7 @@ async function classify(text) {
   return json ? JSON.parse(json[0]) : { action: 'IGNORE' };
 }
 
-// Pre-filter without a model: small talk with no design word never reaches
-// the classifier. Kept generous on purpose: a false "maybe" only costs one
-// classifier call, a false "no" loses a command.
-const DESIGN_WORDS = /\b(add|create|make|draw|design|build|put|place|insert|generate|duplicate|copy|clone|delete|remove|move|resize|rename|change|turn|swap|replace|align|center|arrange|group|darker|lighter|bigger|smaller|wider|taller|round|bold|color|colou?rs?|red|blue|green|yellow|orange|purple|pink|black|white|gr[ae]y|dark|light|rectangles?|circles?|squares?|shapes?|frames?|buttons?|cards?|navbar|header|footer|sidebar|icons?|text|title|font|images?|logo|layout|grid|variables?|tokens?|styles?|components?|variants?|variations?|pages?|screens?|dashboard|website|webpage|site|landing|homepage|hero|section|webseite\\w*|shadcn|tailwind|figma|canvas|animat\w*|erstell\w*|mach\w*|füg\w*|zeichne\w*|lösch\w*|verschieb\w*|änder\w*|farbe\w*|rot|blau|grün|gelb|schwarz|weiß|rechteck\w*|kreis\w*|karte\w*|seite\w*|eins|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|one|two|three|four|five|six|seven|eight|nine|ten|\d+)\b/i;
-const maybeDesign = (text) => DESIGN_WORDS.test(text) ||
-  // An unfinished earlier sentence ("can you please create") may continue here.
-  (recent.length > 0 && DESIGN_WORDS.test(recent[recent.length - 1]) && !/[.!?]$/.test(recent[recent.length - 1]));
+const maybeDesign = (text) => maybeDesignIn(text, recent);
 
 // ─── Wake word handling ───
 let armedUntil = 0;

@@ -1,0 +1,55 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert';
+import { WAKE, UNDO, isGarbage, maybeDesign, looksSimple, matchFileTab } from '../experiments/call-mode/lib.mjs';
+
+describe('call mode: wake word', () => {
+  for (const t of ['Figma, add a button', 'Hey Figma add a card', 'Okay figma, make it blue', 'Vigma, add text', 'So. Figma, add two circles'])
+    it(`wakes on "${t}"`, () => assert.ok(WAKE.test(t)));
+  for (const t of ['We built it in Figma last week', 'Today we want to design something', 'I love figma'])
+    it(`stays asleep on "${t}"`, () => assert.ok(!WAKE.test(t)));
+});
+
+describe('call mode: undo', () => {
+  for (const t of ['Undo that.', 'undo', 'Figma, undo that', 'Please undo it', 'Mach das rückgängig', 'Bitte rückgängig', 'Undo that please'])
+    it(`undo: "${t}"`, () => assert.ok(UNDO.test(t)));
+  for (const t of ['Undo the color change on the second card', 'We should undo the old branding next year', 'make the undo button red'])
+    it(`not a plain undo: "${t}"`, () => assert.ok(!UNDO.test(t)));
+});
+
+describe('call mode: whisper garbage', () => {
+  it('drops repeated syllables', () => assert.ok(isGarbage('ke '.repeat(40))));
+  it('keeps normal sentences', () => assert.ok(!isGarbage('Can you please create four new variations for speaker one with different colors')));
+  it('keeps short lines', () => assert.ok(!isGarbage('no no no')));
+});
+
+describe('call mode: pre-filter', () => {
+  for (const t of ['Hmm, they should be grün.', 'Mach mal fünf Kreise.', 'Die Karte soll weiß sein.', "Let's fade them in one after another.",
+    'Make the button bigger.', 'Please add the shadcn variables.', 'Erstelle einen Footer.', 'Can we try 3 columns?', 'Pop them in please'])
+    it(`may be design: "${t}"`, () => assert.ok(maybeDesign(t)));
+  for (const t of ['Hi Anna, good to see you.', 'How was your weekend?', 'Can you hear me okay?', 'Haha yes that was funny.', 'Wie geht es dir?'])
+    it(`small talk: "${t}"`, () => assert.ok(!maybeDesign(t)));
+  it('passes a continuation of an unfinished request', () =>
+    assert.ok(maybeDesign('for speaker one please', ['Hey, can you please create'])));
+  it('does not pass after a finished sentence', () =>
+    assert.ok(!maybeDesign('sounds good', ['Can you please create a card.'])));
+});
+
+describe('call mode: simple vs complex (wake word path)', () => {
+  for (const t of ['add five red rectangles', 'make it blue', 'delete the circles'])
+    it(`simple: "${t}"`, () => assert.ok(looksSimple(t)));
+  for (const t of ['four new variations of speaker one', 'design a landing page for Spoke', 'fade them in one after another', 'add a footer'])
+    it(`complex: "${t}"`, () => assert.ok(!looksSimple(t)));
+});
+
+describe('call mode: switch file by name', () => {
+  const pages = [
+    { id: 'a', title: 'CLI-Test – Figma', url: 'https://www.figma.com/design/KEY1/CLI-Test?node-id=0-1' },
+    { id: 'b', title: 'AI Jam - Harry – Figma', url: 'https://www.figma.com/design/KEY2/AI-Jam---Harry' },
+    { id: 'c', title: 'New Tab', url: 'chrome://newtab/' },
+  ];
+  it('finds the file named in the sentence', () => assert.strictEqual(matchFileTab('No, I want you to work in the cli-test file', pages).key, 'KEY1'));
+  it('works with spoken spacing', () => assert.strictEqual(matchFileTab('switch to the AI Jam Harry file', pages).key, 'KEY2'));
+  it('needs a switch word', () => assert.strictEqual(matchFileTab('the CLI test went well', pages), null));
+  it('ignores unknown names', () => assert.strictEqual(matchFileTab('open the Marketing file', pages), null));
+  it('ignores non-Figma tabs', () => assert.strictEqual(matchFileTab('open the new tab file', pages), null));
+});

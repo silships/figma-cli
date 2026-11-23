@@ -1,0 +1,76 @@
+// Pure helpers of call mode: no Figma, no model, no I/O. Unit-tested in
+// tests/call-mode-lib.test.js.
+
+// Word boundaries that understand umlauts and ß. JS \b only knows ASCII, so
+// "grün", "weiß" and "fünf" never matched.
+const W = (alts) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${alts})(?![\\p{L}\\p{N}])`, 'iu');
+
+// Wake word only counts at the START of a sentence ("Figma, …" / "Hey Figma …").
+// "We built it in Figma" or "Today we want to design something" never trigger.
+export const WAKE = new RegExp(process.env.CALL_WAKE ||
+  '(?:^|[.!?]\\s+)\\W*(?:(?:hey|okay|ok|hi)[\\s,]+)?(?:f|v|ph)[iy]g+\\s?m[aäe]h?r?\\b[\\s,.:!?-]*', 'i');
+
+// "undo" / "mach das rückgängig", optionally after the wake word.
+export const UNDO = /^\W*(?:(?:hey\s+)?figma[\s,]*)?(?:please\s+|bitte\s+)?(?:undo(?: that| this| it)?(?: please)?|rückgängig|mach (?:das |es )?(?:bitte )?rückgängig)\W*$/i;
+
+// Whisper sometimes turns noise into "ke ke ke ke …". Drop such lines.
+export function isGarbage(text) {
+  const words = text.toLowerCase().match(/[\p{L}\p{N}']+/gu) || [];
+  if (words.length < 8) return false;
+  return new Set(words).size / words.length < 0.2;
+}
+
+// Pre-filter without a model: small talk with no design word never reaches
+// the classifier. Kept generous on purpose: a false "maybe" only costs one
+// classifier call, a false "no" loses a command.
+export const DESIGN_WORDS = W([
+  // English verbs and adjectives
+  'add', 'create', 'make', 'draw', 'design', 'build', 'put', 'place', 'insert', 'generate', 'duplicate', 'copy', 'clone',
+  'delete', 'remove', 'move', 'resize', 'rename', 'change', 'turn', 'swap', 'replace', 'align', 'center', 'arrange', 'group',
+  'fade', 'pop', 'slide', 'bounce', 'spin', 'animat\\p{L}*', 'darker', 'lighter', 'bigger', 'smaller', 'wider', 'taller',
+  'round(?:ed)?', 'bold',
+  // colors
+  'colou?rs?', 'red', 'blue', 'green', 'yellow', 'orange', 'purple', 'pink', 'black', 'white', 'gr[ae]y', 'dark', 'light',
+  // things on a canvas
+  'rectangles?', 'circles?', 'squares?', 'shapes?', 'frames?', 'buttons?', 'cards?', 'navbar', 'header', 'footer', 'sidebar',
+  'icons?', 'text', 'title', 'headline', 'font', 'images?', 'logo', 'layout', 'grid', 'variables?', 'tokens?', 'styles?',
+  'components?', 'variants?', 'variations?', 'pages?', 'screens?', 'dashboard', 'website', 'webpage', 'site', 'landing',
+  'homepage', 'hero', 'section', 'shadcn', 'tailwind', 'figma', 'canvas',
+  // German
+  'webseite\\p{L}*', 'erstell\\p{L}*', 'mach\\p{L}*', 'füg\\p{L}*', 'zeichne\\p{L}*', 'lösch\\p{L}*', 'verschieb\\p{L}*',
+  'änder\\p{L}*', 'farbe\\p{L}*', 'rot\\p{L}*', 'blau\\p{L}*', 'grün\\p{L}*', 'gelb\\p{L}*', 'schwarz\\p{L}*', 'weiß\\p{L}*',
+  'rechteck\\p{L}*', 'kreis\\p{L}*', 'karte\\p{L}*', 'seite\\p{L}*', 'knopf\\p{L}*', 'größer', 'kleiner', 'dunkler', 'heller',
+  // numbers
+  'eins', 'zwei', 'drei', 'vier', 'fünf', 'sechs', 'sieben', 'acht', 'neun', 'zehn',
+  'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', '\\d+',
+].join('|'));
+
+// recent = earlier sentences, newest last. An unfinished earlier request
+// ("can you please create") may continue in this sentence.
+export function maybeDesign(text, recent = []) {
+  if (DESIGN_WORDS.test(text)) return true;
+  const prev = recent[recent.length - 1];
+  return !!prev && DESIGN_WORDS.test(prev) && !/[.!?]\s*$/.test(prev);
+}
+
+// Wake-word commands skip the classifier, so a quick pattern sorts them.
+export const looksSimple = (t) => t.length < 90 &&
+  !/variation|variant|redesign|layout|landing|dashboard|page|site|webseite|hero|screen|component|style|cool|better|improve|creative|look|footer|header|navbar|pricing|animat|fade|stagger/i.test(t);
+
+// ─── File switch by name ───
+export const norm = (s) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]/g, '');
+export const SWITCH_HINT = W('file|datei|switch|wechsel\\p{L}*|go to|work in|arbeite\\p{L}*|open|öffne\\p{L}*');
+
+// pages: [{ title, url, id }] of open Figma tabs. Returns the tab whose file
+// name appears in the sentence (longest name wins), or null.
+export function matchFileTab(text, pages) {
+  if (!SWITCH_HINT.test(text)) return null;
+  const said = norm(text);
+  const hit = pages
+    .filter((p) => /figma\.com\/(design|file)\//.test(p.url))
+    .map((p) => ({ p, name: p.title.replace(/ [–-] Figma$/, '') }))
+    .filter(({ name }) => norm(name).length >= 3 && said.includes(norm(name)))
+    .sort((a, b) => norm(b.name).length - norm(a.name).length)[0];
+  if (!hit) return null;
+  return { ...hit.p, name: hit.name, key: hit.p.url.match(/(?:design|file)\/([^/?]+)/)[1] };
+}
