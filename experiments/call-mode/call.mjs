@@ -26,7 +26,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { tmpdir, homedir } from 'node:os';
 import { realpathSync, readFileSync } from 'node:fs';
-import { WAKE, UNDO, isWipeAll, langOf, isGarbage, maybeDesign as maybeDesignIn, looksSimple, matchFileTab } from './lib.mjs';
+import { WAKE, UNDO, isWipeAll, langOf, isClearCommand, isGarbage, maybeDesign as maybeDesignIn, looksSimple, matchFileTab } from './lib.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(__dirname, '../..');
@@ -309,6 +309,7 @@ Create new nodes only with figma-cli render or render-batch, never with eval. ev
 Exact syntax (copy it, every element is a JSX string):
   figma-cli render-batch '["<Frame name=\\"Box 1\\" w={120} h={120} bg=\\"#ef4444\\" rounded={8} />","<Frame name=\\"Box 2\\" w={120} h={120} bg=\\"#ef4444\\" rounded={8} />"]' --direction row
   Circle: <Ellipse name=\\"Dot\\" w={80} h={80} bg=\\"#facc15\\" />   Text: <Text size={18} weight=\\"bold\\" color=\\"#111\\">Hi</Text> (weight is a word: regular, medium, semibold, bold)
+  Grid of N separate items ("12 dots in a grid"): render-batch puts them in ONE row or column, so follow it with one eval that sets x/y of the new ids into rows (e.g. 4 per row). Same turn, no extra reading.
   Big designs: one Write to ./x.jsx with <Frame …>…</Frame>, then figma-cli render --file ./x.jsx
 Animation ("fade in", "slide in", "pop", "one after another", "animate"): use figma-cli motion, never prototype frames.
   figma-cli motion preset <id> fade-up   (presets: fade-in, fade-up, fade-down, slide-left, slide-right, pop, spin)
@@ -323,7 +324,7 @@ Figma runs in Google Chrome (Browser Mode). Never run daemon, connect or setup c
 Never overlap new nodes with existing ones. Never delete nodes the user did not ask to delete.
 Deleting: only what the user names ("the dots", "the red rectangles", "what you just made"). Several people talk in a call, so for "delete everything", "clear the canvas" or "start over" delete NOTHING and answer in one sentence which concrete things the user can name instead.
 Websites and landing pages: build ONE desktop frame 1440 wide with auto layout sections stacked top to bottom (navbar, hero with headline and call to action, features, social proof or pricing, footer) in a single render call. Use real looking copy that fits the request, never lorem ipsum. Use lucide icons, no emojis. Give every text w="fill" inside fill parents so nothing clips. To rebuild an existing website from its URL use figma-cli recreate-url "<url>".
-End with ONE short sentence saying what you did, e.g. "I added three blue Kaufen buttons." Write that sentence in the language of the CURRENT request (German request -> German, English -> English). No lists, no notes about errors you worked around, never a description of the canvas.
+End with ONE short sentence saying what you did, e.g. "I added three blue Kaufen buttons." Write that sentence in the language of the CURRENT request (German request -> German, English -> English). No lists, no notes about errors you worked around, never a description of the canvas. Only claim what the command output shows (sizes, counts, layout).
 `;
 
 async function prepareAgentDir() {
@@ -407,7 +408,7 @@ async function runDesign(command, model = DESIGN_MODEL) {
   const hist = history.get(key) || [];
   const fresh = !agent.p || agent.turns >= agent.maxTurns;
   const past = fresh && hist.length ? `Earlier in this call (newest last):\n${hist.map((h) => `- "${h.command}" -> ${h.answer}`).join('\n')}\n\n` : '';
-  const prompt = `${past}${note}<canvas>\n${await canvasOverview()}\n</canvas>\n(Context only. Never repeat it in your answer.)\n\nRequest (do it now with figma-cli through Bash): ${command}\n${langOf(command) === 'de' ? 'Antworte auf Deutsch.' : 'Answer in English.'}`;
+  const prompt = `${past}${note}<canvas>\n${await canvasOverview()}\n</canvas>\n(Context only. Never repeat it in your answer.)\n\nRequest (do it now with figma-cli through Bash): ${command}\n${langOf(command) === 'de' ? 'Deine Antwort (ein Satz) MUSS auf Deutsch sein.' : 'Your one-sentence answer MUST be in English, even if earlier answers were German.'}`;
   const t1 = Date.now();
   const answer = await agent.ask(prompt, model);
   history.set(key, [...hist, { command, answer: String(answer || '').slice(0, 200) }].slice(-6));
@@ -454,10 +455,11 @@ let busy = false;
 
 const DRY = args.includes('--dry'); // show what would run, draw nothing
 
+let spokenAt = null; // wall clock when the current utterance ended (mic/audio mode)
 function enqueue(command, level) {
   const model = (level || (looksSimple(command) ? 'simple' : 'complex')) === 'simple' ? SIMPLE_MODEL : DESIGN_MODEL;
   if (DRY) { console.log(`${ts()} ${cyan('▶ [dry] ' + command)} ${gray(model)}`); return; }
-  jobs.push({ command, model });
+  jobs.push({ command, model, spokenAt });
   pump();
 }
 
@@ -466,12 +468,13 @@ async function pump() {
   busy = true;
   const job = jobs.shift();
   if (job.undo) { await runUndo(); busy = false; return pump(); }
-  const { command, model } = job;
+  const { command, model, spokenAt: said } = job;
   const t0 = Date.now();
   console.log(`${ts()} ${cyan('▶ ' + command)} ${gray(model)}`);
   try {
     const answer = await runDesign(command, model);
-    console.log(`${ts()} ${green('✓')} ${answer || 'done'} ${gray(`(${((Date.now() - t0) / 1000).toFixed(1)} s)`)}`);
+    const since = said ? `, ${((Date.now() - said) / 1000).toFixed(1)} s after you stopped talking` : '';
+    console.log(`${ts()} ${green('✓')} ${answer || 'done'} ${gray(`(${((Date.now() - t0) / 1000).toFixed(1)} s${since})`)}`);
   } catch (err) {
     console.log(`${ts()} ${red('✗ ' + err.message)}`);
   }
@@ -545,6 +548,13 @@ async function onUtterance(text, meta = '') {
   if (AUTO && !maybeDesign(text)) {
     recent.push(text);
     if (recent.length > 6) recent.shift();
+  } else if (AUTO && isClearCommand(text) && !(recent.length && !/[.!?]\s*$/.test(recent[recent.length - 1]))) {
+    // Unmistakable command: skip the classifier (about 1.1 s). The agent
+    // resolves "them" / "it" from the canvas overview and the history.
+    recent.push(text);
+    if (recent.length > 6) recent.shift();
+    console.log(`${ts()} ${gray(text)} ${cyan('→ design')}`);
+    return enqueue(text);
   } else if (AUTO) {
     try {
       const tc = Date.now();
@@ -592,7 +602,10 @@ if (args.includes('--text')) {
 } else {
   // ─── Mic mode ───
   let mic = args[args.indexOf('--mic') + 1];
-  if (!args.includes('--mic')) {
+  // --audio <file>: play a recording instead of the mic (end-to-end tests).
+  const AUDIO = args.includes('--audio') ? resolve(args[args.indexOf('--audio') + 1]) : null;
+  if (AUDIO) { process.env.CALL_AUDIO_FILE = AUDIO; mic = '0'; }
+  if (!AUDIO && !args.includes('--mic')) {
     const out = execSync('ffmpeg -f avfoundation -list_devices true -i "" 2>&1 || true', { encoding: 'utf-8', shell: true });
     const devices = [];
     let inAudio = false;
@@ -615,9 +628,17 @@ if (args.includes('--text')) {
     let ev;
     try { ev = JSON.parse(line); } catch { return; }
     if (ev.type === 'ready') console.log(green(`\nListening. ${HOW} Ctrl+C to stop.\n`));
+    else if (ev.type === 'error' && AUDIO && /stream ended/.test(ev.message)) {
+      // Recording finished: let the queue run out, then exit.
+      chain.then(async () => {
+        while (busy || jobs.length) await new Promise((r) => setTimeout(r, 300));
+        classifier.stop(); for (const a of agents.values()) a.stop();
+        process.exit(0);
+      });
+    }
     else if (ev.type === 'error') console.log(red(ev.message));
-    else if (ev.type === 'utterance') chain = chain.then(() => onUtterance(ev.text, ` (${ev.transcribe_ms} ms)`));
+    else if (ev.type === 'utterance') chain = chain.then(() => { spokenAt = ev.ended_at || null; return onUtterance(ev.text, ` (${ev.transcribe_ms} ms)`); });
   });
-  py.on('close', (code) => { console.log(red(`listener stopped (${code})`)); process.exit(1); });
+  py.on('close', (code) => { if (AUDIO) return; console.log(red(`listener stopped (${code})`)); process.exit(1); });
   process.on('SIGINT', () => { py.kill('SIGINT'); process.exit(0); });
 }

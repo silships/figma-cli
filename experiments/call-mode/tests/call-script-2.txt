@@ -1,0 +1,10 @@
+Samantha|Okay, so last week we built the pricing page in Figma.|3
+Samantha|Can you please create|1.6
+Samantha|four new color variations of the welcome headline.|5
+Daniel|I like the second one, but maybe make it darker.|4
+Anna|Lösch alles, wir fangen neu an.|3
+Samantha|No no, just delete the variations.|3
+Samantha|Add twelve small dots in a grid.|1.5
+Samantha|Make them orange.|1.5
+Samantha|Make them bigger.|5
+Daniel|Next week we can do the dark mode.|3

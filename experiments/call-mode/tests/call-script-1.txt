@@ -1,0 +1,10 @@
+Samantha|Hi Anna, good to see you. How was your weekend?
+Anna|Sehr gut, wir waren wandern in den Bergen.
+Samantha|Nice. So today I want to show you something.
+Samantha|How about we add three red rectangles?
+Samantha|Hmm, make them blue.
+Anna|Das sieht gut aus.
+Anna|Mach noch zwei gelbe Kreise daneben.
+Samantha|Undo that.
+Samantha|Can you hear me okay by the way?
+Samantha|Add a headline that says Welcome to the call.

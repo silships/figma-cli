@@ -34,8 +34,11 @@ def emit(**kw):
 
 def main():
     device = sys.argv[1] if len(sys.argv) > 1 else "0"
+    # CALL_AUDIO_FILE: play a recording in real time instead of the mic (tests).
+    audio_file = os.environ.get("CALL_AUDIO_FILE")
+    source = ["-re", "-i", audio_file] if audio_file else ["-f", "avfoundation", "-i", f":{device}"]
     ff = subprocess.Popen(
-        ["ffmpeg", "-loglevel", "error", "-f", "avfoundation", "-i", f":{device}",
+        ["ffmpeg", "-loglevel", "error", *source,
          "-ac", "1", "-ar", str(RATE), "-f", "s16le", "-"],
         stdout=subprocess.PIPE,
     )
@@ -65,7 +68,10 @@ def main():
             emit(type="error", message="mic stream ended")
             return
         noise.append(float(np.sqrt(np.mean(f ** 2))))
-    threshold = max(np.median(noise) * 3.0, 0.008)
+    # Quietest frames = the noise floor. The median broke when someone was
+    # already talking at start: the threshold landed above normal speech and
+    # nothing was ever heard. Capped so speech always gets through.
+    threshold = min(max(float(np.percentile(noise, 10)) * 3.0, 0.008), 0.03)
     emit(type="ready", threshold=round(threshold, 4))
 
     buf, speaking, silence, speech = [], False, 0, 0
@@ -93,7 +99,9 @@ def main():
                 )
                 text = (out.get("text") or "").strip()
                 if text:
-                    emit(type="utterance", text=text,
+                    # When the speech ended (wall clock), for end-to-end timing.
+                    ended = t0 - silence * FRAME / RATE
+                    emit(type="utterance", text=text, ended_at=int(ended * 1000),
                          seconds=round(len(audio) / RATE, 1),
                          transcribe_ms=int((time.time() - t0) * 1000))
             buf, speaking, silence, speech = [], False, 0, 0

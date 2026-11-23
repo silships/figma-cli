@@ -69,3 +69,13 @@ describe('call mode: answer language', () => {
   for (const t of ['Now add a red square next to it.', 'Make the button bigger.', 'Add a dialog.', 'Delete the buttons.', 'Create four pricing cards for a gym called Lift.'])
     it(`en: "${t}"`, () => assert.strictEqual(langOf(t), 'en'));
 });
+
+import { isClearCommand } from '../experiments/call-mode/lib.mjs';
+describe('call mode: fast path skips the classifier', () => {
+  for (const t of ['Add three red rectangles.', 'Hmm, make them blue.', 'Mach noch zwei gelbe Kreise daneben.', 'Please add a headline that says Welcome.',
+    "Let's make the button bigger.", 'Can you delete the dots?', 'Lösch die Buttons.', 'Und jetzt mach das Quadrat größer.'])
+    it(`fast: "${t}"`, () => assert.ok(isClearCommand(t)));
+  for (const t of ['Make sure you join the call on time.', 'Add me on LinkedIn.', 'How about we add three red rectangles?', 'Hi Anna, good to see you.',
+    'I think we should make a decision soon.', 'Can you hear me?', 'We made the cards last week.'])
+    it(`classifier: "${t}"`, () => assert.ok(!isClearCommand(t)));
+});

@@ -92,3 +92,13 @@ export function langOf(text) {
   const de = words.filter((w) => GERMAN.test(w)).length;
   return de >= 2 || (de >= 1 && words.length <= 3) ? 'de' : 'en';
 }
+
+// Fast path: an unmistakable command skips the classifier (about 1.1 s).
+// It must START with a design verb (optionally after "please", "can you",
+// "let's" …) and name a design thing or a color. "Make sure you join" or
+// "add me on LinkedIn" do not pass and still go to the classifier.
+const LEAD = '^\\W*(?:(?:hey|ok(?:ay)?|so|hmm+|and|und|also|now|jetzt|bitte|please|can you|could you|kannst du|let\'?s|lass uns)[\\s,]+)*';
+const VERB = '(?:add|create|make|draw|design|build|put|insert|duplicate|delete|remove|move|resize|rename|change|turn|align|center|stack|fade|animate|mach\\p{L}*|erstell\\p{L}*|füg\\p{L}*|zeichne\\p{L}*|lösch\\p{L}*|entfern\\p{L}*|verschieb\\p{L}*|änder\\p{L}*|dupliziere?)';
+const FAST_START = new RegExp(`${LEAD}${VERB}(?![\\p{L}])`, 'iu');
+const THING = W('rectangles?|circles?|squares?|dots?|shapes?|frames?|buttons?|cards?|navbar|header|footer|sidebar|icons?|text|title|headline|images?|logo|grid|components?|them|it|that|this|those|these|rechteck\\p{L}*|kreis\\p{L}*|punkt\\p{L}*|karte\\p{L}*|knopf\\p{L}*|text\\p{L}*|überschrift\\p{L}*|bild\\p{L}*|sie|es|das|die|red|blue|green|yellow|orange|purple|pink|black|white|gr[ae]y|bigger|smaller|darker|lighter|rot\\p{L}*|blau\\p{L}*|grün\\p{L}*|gelb\\p{L}*|schwarz\\p{L}*|weiß\\p{L}*|größer|kleiner|dunkler|heller');
+export const isClearCommand = (text) => FAST_START.test(text) && THING.test(text) && text.length < 160;
