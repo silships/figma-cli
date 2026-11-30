@@ -10,7 +10,14 @@ describe('library command code', () => {
   it('search code compiles with quotes in the query', () => compiles(searchCode('Joe\'s "Button"')));
   it('use code compiles with every option', () => compiles(useCode('Button', { from: 'IDS', variant: 'size=large, state=hover', into: '1:2' })));
   it('uses Figma\'s component search endpoint', () => assert.match(searchCode('x'), /\/api\/search\/components/));
-  it('drops hits that share no word with the request (fuzzy search)', () => assert.match(useCode('Widget'), /words\.some/));
+  it('drops hits that share no word with the request, in search and use (fuzzy search)', () => {
+    assert.match(searchCode('Widget'), /words\.some/);
+    assert.match(useCode('Widget'), /words\.some/);
+  });
+  it('checks --into before creating the instance (no stray instance on a bad id)', () => {
+    const code = useCode('Button', { into: '1:2' });
+    assert.ok(code.indexOf("'no frame '") < code.indexOf('comp.createInstance()'));
+  });
   it('bounds the library import (an unpublished key never settles)', () => assert.match(useCode('Button'), /did not answer/));
   it('only published components (with a key) are used', () => assert.match(searchCode('x'), /filter\(\(m\) => m\.key/));
 });

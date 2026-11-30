@@ -22,7 +22,14 @@ const SEARCH_JS = `
     if (!r.ok) throw new Error('Figma library search answered ' + r.status);
     const j = await r.json();
     return (j.meta || []).filter((m) => m.key && (m.type === 'component' || m.type === 'state_group'))
-      .map((m) => ({ name: m.name, type: m.type === 'state_group' ? 'set' : 'component', key: m.key, library: m.file_name }));
+      .map((m) => ({ name: m.name, type: m.type === 'state_group' ? 'set' : 'component', key: m.key, library: m.file_name }))
+      // Figma's search is fuzzy (AI ranking) and returns SOMETHING for any query.
+      // Keep only hits that share a word with the request.
+      .filter((h) => {
+        const n = String(h.name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        const words = String(query).toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
+        return words.some((w) => n.includes(w));
+      });
   };`;
 
 // Exported for unit tests.
@@ -35,13 +42,14 @@ export function searchCode(query) {
 export function useCode(query, { from, variant, into, timeoutMs = IMPORT_TIMEOUT_MS } = {}) {
   return `(async () => { ${SEARCH_JS}
     const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    // Resolve the target BEFORE creating anything: createInstance attaches to the
+    // current page at once, so a bad --into would leave a stray instance behind.
+    const into = ${JSON.stringify(into || '')};
+    const parent = into ? await figma.getNodeByIdAsync(into) : null;
+    if (into && (!parent || !('appendChild' in parent))) return JSON.stringify({ ok: false, error: 'no frame ' + into });
     let hits = await search(${JSON.stringify(query)});
     const from = ${JSON.stringify(from || '')};
     if (from) hits = hits.filter((h) => norm(h.library).includes(norm(from)));
-    // Figma's search is fuzzy (AI ranking) and returns SOMETHING for any query.
-    // Keep only hits that share a word with the request.
-    const words = ${JSON.stringify(query)}.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
-    hits = hits.filter((h) => words.some((w) => norm(h.name).includes(w)));
     if (!hits.length) return JSON.stringify({ ok: false, error: 'no published library component matches ' + ${JSON.stringify(query)} });
     // Exact name first, then the search ranking.
     const q = norm(${JSON.stringify(query)});
@@ -58,10 +66,7 @@ export function useCode(query, { from, variant, into, timeoutMs = IMPORT_TIMEOUT
       comp = await bounded(figma.importComponentByKeyAsync(hit.key));
     }
     const inst = comp.createInstance();
-    const into = ${JSON.stringify(into || '')};
-    if (into) {
-      const parent = await figma.getNodeByIdAsync(into);
-      if (!parent || !('appendChild' in parent)) return JSON.stringify({ ok: false, error: 'no frame ' + into });
+    if (parent) {
       parent.appendChild(inst);
     } else {
       // Free spot right of everything on the page, so nothing overlaps.
