@@ -8,7 +8,7 @@
 // sentences, 4 bit lost words. uv (the installer, 43 MB) is deleted after
 // setup. No torch, numba or scipy: word timestamps are not used, so
 // listener.py stubs that module.
-import { existsSync, mkdirSync, rmSync, writeFileSync, readFileSync, statSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync, readFileSync, statSync, readdirSync, realpathSync } from 'node:fs';
 import { execFileSync, spawn } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -97,8 +97,22 @@ export async function setupVoice({ step = () => {} } = {}) {
   const hub = join(VOICE_DIR, 'models', 'hub');
   const keep = 'models--' + VOICE_MODEL.replace('/', '--');
   try { for (const d of readdirSync(hub)) if (d.startsWith('models--') && d !== keep) rmSync(join(hub, d), { recursive: true, force: true }); } catch {}
+  pruneBlobs(hub, keep);
   writeFileSync(READY, JSON.stringify({ version: VERSION, model: VOICE_MODEL, at: new Date().toISOString() }));
   return folderMB(VOICE_DIR);
+}
+
+// huggingface_hub 2.x keeps the files of every model in one shared
+// hub/blobs folder, so removing an old model folder leaves its 460 MB there.
+// Delete every blob the kept model's snapshot does not link to.
+export function pruneBlobs(hub, keep) {
+  const used = new Set();
+  const walk = (d, fn) => { for (const e of readdirSync(d, { withFileTypes: true })) { const p = join(d, e.name); if (e.isDirectory()) walk(p, fn); else fn(p); } };
+  try { walk(join(hub, keep, 'snapshots'), (p) => { try { used.add(realpathSync(p)); } catch {} }); } catch { return; }
+  if (!used.size) return;
+  for (const dir of [join(hub, 'blobs'), join(hub, keep, 'blobs')]) {
+    try { walk(dir, (p) => { if (/^[0-9a-f]{40,64}$/.test(p.split('/').pop()) && !used.has(realpathSync(p))) rmSync(p, { force: true }); }); } catch {}
+  }
 }
 
 export function removeVoice() {
