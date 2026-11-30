@@ -262,9 +262,11 @@ You never memorize commands. Claude knows them , you just describe the outcome.
 
 ---
 
-## Design by voice in your call (experimental)
+## Design by voice in your call (experimental, Mac only)
 
 **Call mode** lets you design in Figma while you talk in Zoom, Google Meet or any other call. You talk normally and every design request lands in your Figma file. Small talk is ignored
+
+**Mac only.** Call mode runs on Macs with an Apple chip (M1 or newer). It does not work on Windows, Linux or Intel Macs
 
 **Start it.** Open Claude Code in the figma-cli folder and say
 
@@ -441,7 +443,7 @@ Prefer to keep everything on your machine? figma-cli also works with **local LLM
 - Screenshot-based verification (`verify --measure`) so the AI checks its own work by numbers
 - Enforces a **DESIGN.md spec** when recreating components (`spec --check`) , no eyeballing
 - Optional **voice control** (macOS): "create three pricing cards" out loud
-- **Call mode** (experimental, Mac with Apple chip): design by voice while you talk in a call , [details](#design-by-voice-in-your-call-experimental)
+- **Call mode** (experimental, Mac with Apple chip): design by voice while you talk in a call , [details](#design-by-voice-in-your-call-experimental-mac-only)
 
 **🔒 No strings (2)**
 - No API key, no cloud roundtrip, no plugin store waits
