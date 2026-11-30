@@ -133,11 +133,16 @@ function commandBody(text) {
 const unquote = (s) => s.replace(/^["'„“”‚‘’]+|["'„“”‚‘’]+$/gu, '').trim();
 const NAME_KEY = /^(?:called|named|with the name|namens|mit (?:dem )?namen)\s+/iu;
 
+const NEW_TAIL = /[\s,]*(?:(?:and|und)\s+(?:then\s+)?(?:open|switch to|go to|show|öffne|zeig\p{L}*)\s+(?:it|me it|sie|die)(?:\s+(?:for me|mir))?|(?:and|und)\s+(?:mach|mache)\s+(?:sie|die)\s+auf|for me|please|bitte|right now|now|jetzt)[\s.,!?]*$/iu;
+
 export function parseNewFile(text) {
   const { body } = commandBody(text);
-  const m = body.match(/^(?:(?:create|make|start|open|add|erstell\p{L}*|mach\p{L}*|leg\p{L}*|öffne\p{L}*)\s+(?:mal\s+)?(?:(?:a|an|ein|eine|einen)\s+)?)?(?:new|neue[nrs]?)\s+(?:figma\s+|design\s+)?(?:file|datei)(?=$|[\s.,!?"'„“])(.*)$/iu);
+  const m = body.replace(/^(?:can|could|would) you\s+(?:please\s+)?/iu, '').match(/^(?:(?:create|make|start|open|add|erstell\p{L}*|mach\p{L}*|leg\p{L}*|öffne\p{L}*)\s+(?:mal\s+)?(?:(?:a|an|ein|eine|einen)\s+)?)?(?:new|neue[nrs]?)\s+(?:figma\s+|design\s+)?(?:file|datei)(?=$|[\s.,!?"'„“])(.*)$/iu);
   if (!m) return null;
   let rest = m[1].replace(/^[\s,]+/, '').replace(/\s+an$/iu, '').trim();
+  // Spoken tails that add nothing: "and open it", "please", "for me", "bitte".
+  let prev;
+  do { prev = rest; rest = rest.replace(NEW_TAIL, '').trim(); } while (rest !== prev);
   let name = '';
   if (NAME_KEY.test(rest)) name = unquote(rest.replace(NAME_KEY, ''));
   else if (/^["'„“]/.test(rest)) name = unquote(rest);

@@ -132,3 +132,14 @@ describe('call mode: open a file by name', () => {
   for (const t of ['Open it in a new tab later', 'We will open the meeting at nine', 'Open the menu on the card', 'I opened a file yesterday', 'Open a new file', 'Öffne mal CLI Experiments', 'Switch to dark mode', 'Go to the next page'])
     it(`not an open command: "${t}"`, () => assert.strictEqual(parseOpenFile(t), null));
 });
+
+it('parseNewFile accepts spoken tails like "and open it"', () => {
+  assert.deepEqual(parseNewFile('Create a new file and open it.'), { name: '' });
+  assert.deepEqual(parseNewFile('Figma, create a new file called Moodboard and open it'), { name: 'Moodboard' });
+  assert.deepEqual(parseNewFile('Can you create a new file for me?'), { name: '' });
+  assert.deepEqual(parseNewFile('Could you please make a new file called Pricing?'), { name: 'Pricing' });
+  assert.deepEqual(parseNewFile('New file please'), { name: '' });
+  assert.deepEqual(parseNewFile('Erstelle eine neue Datei und öffne sie'), { name: '' });
+  assert.equal(parseNewFile('Create a new file for the onboarding flow'), null);
+  assert.equal(parseNewFile('Create a new file structure'), null);
+});
