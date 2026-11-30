@@ -144,7 +144,7 @@ async function daemonExec(action, data = {}, timeout = 60000) {
 // Fallback: spawn figma-cli as subprocess (for commands not supported by daemon)
 function runFigmaCliFallback(args, { timeout = 60000 } = {}) {
   return new Promise((resolveP, rejectP) => {
-    // FIGMA_CLI_ENTRY lets other entry points (experiments/call-mode) reach the CLI.
+    // FIGMA_CLI_ENTRY lets other entry points (call mode) reach the CLI.
     const realScript = process.env.FIGMA_CLI_ENTRY || realpathSync(process.argv[1]);
     const figmaCliDir = resolve(dirname(realScript), '..');
     const child = spawn(process.argv[0], [realScript, ...args], {

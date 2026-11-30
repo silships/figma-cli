@@ -171,6 +171,8 @@ node src/index.js styles                       # List the file's text styles (lo
 node src/index.js styles --json                # Same, machine-readable
 node src/index.js open "File name"             # Open a file by name (recent files + Figma search), in the browser
 node src/index.js new ["File name"]            # Create a new design file in your drafts and open it
+node src/index.js call                          # Experimental: design by voice in a call (one-time ~860 MB voice download)
+node src/index.js call setup|remove             # Download or delete the call mode voice
 ```
 
 Use the names in JSX: `<Text textStyle="Heading/H1">`. The tail of a slash-grouped name works too (`textStyle="H1"`). `render --auto-style` / `render-batch --auto-style` give a `<Text>` without `textStyle=` the file's style when exactly one matches its size and weight. The style wins over `size`/`weight`/`font`/`lineHeight`/`letterSpacing`: writing those onto a styled node clears `textStyleId` in Figma, so conflicting props are reported as a note instead of applied.

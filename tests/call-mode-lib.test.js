@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
-import { WAKE, UNDO, isGarbage, maybeDesign, looksSimple, matchFileTab } from '../experiments/call-mode/lib.mjs';
+import { WAKE, UNDO, isGarbage, maybeDesign, looksSimple, matchFileTab } from '../src/call/lib.mjs';
 
 describe('call mode: wake word', () => {
   for (const t of ['Figma, add a button', 'Hey Figma add a card', 'Okay figma, make it blue', 'Vigma, add text', 'So. Figma, add two circles', 'Fichma, mach die Buttons grün', 'Fishma, use the shad ken variables', 'Fichmer, mach die Bittons grün', 'FIMA, wechsel mal zur Datei', 'Okay, Figma, add 3 cards', 'Pigma add a pricing section'])
@@ -54,7 +54,7 @@ describe('call mode: switch file by name', () => {
   it('ignores non-Figma tabs', () => assert.strictEqual(matchFileTab('open the new tab file', pages), null));
 });
 
-import { isWipeAll } from '../experiments/call-mode/lib.mjs';
+import { isWipeAll } from '../src/call/lib.mjs';
 describe('call mode: vague wipe is blocked', () => {
   for (const t of ['Clear the whole canvas, let\'s start over.', 'Delete everything.', 'Lösch alles.', 'Mach die ganze Seite leer.', 'Remove all of it please', 'Let\'s start over.'])
     it(`blocks "${t}"`, () => assert.ok(isWipeAll(t)));
@@ -62,7 +62,7 @@ describe('call mode: vague wipe is blocked', () => {
     it(`allows "${t}"`, () => assert.ok(!isWipeAll(t)));
 });
 
-import { langOf } from '../experiments/call-mode/lib.mjs';
+import { langOf } from '../src/call/lib.mjs';
 describe('call mode: answer language', () => {
   for (const t of ['Mach einen gelben Kreis.', 'Und jetzt einen blauen Text mit Hallo.', 'Lösch die Buttons.', 'Erstelle zwei Karten', 'Bitte rückgängig', 'Leg die Karte ganz nach vorne.', 'Setz den Kreis nach links.'])
     it(`de: "${t}"`, () => assert.strictEqual(langOf(t), 'de'));
@@ -70,7 +70,7 @@ describe('call mode: answer language', () => {
     it(`en: "${t}"`, () => assert.strictEqual(langOf(t), 'en'));
 });
 
-import { isClearCommand } from '../experiments/call-mode/lib.mjs';
+import { isClearCommand } from '../src/call/lib.mjs';
 describe('call mode: fast path skips the classifier', () => {
   for (const t of ['Add three red rectangles.', 'Hmm, make them blue.', 'Mach noch zwei gelbe Kreise daneben.', 'Please add a headline that says Welcome.',
     "Let's make the button bigger.", 'Can you delete the dots?', 'Lösch die Buttons.', 'Und jetzt mach das Quadrat größer.'])
@@ -98,7 +98,7 @@ describe('call mode: file names with numbers', () => {
   it('no switch without a file name', () => assert.strictEqual(matchFileTab('I opened a file yesterday that was really slow.', pages), null));
 });
 
-import { parseNewFile, parseOpenFile } from '../experiments/call-mode/lib.mjs';
+import { parseNewFile, parseOpenFile } from '../src/call/lib.mjs';
 describe('call mode: create a new file', () => {
   const cases = [
     ['Create a new file', ''],

@@ -1,17 +1,18 @@
 #!/usr/bin/env node
 /**
- * Call mode (private experiment): design in Figma while you talk in a call.
+ * Call mode (experimental): design in Figma while you talk in a call.
  *
  * Listens to the mic all the time, transcribes locally and only acts on
  * sentences that start with the wake word "Figma". No spoken replies, so
  * nothing leaks into Zoom or Google Meet. Status goes to this terminal.
  *
- *   node experiments/call-mode/call.mjs            # pick the mic
- *   node experiments/call-mode/call.mjs --mic 1    # mic index directly
- *   node experiments/call-mode/call.mjs --text     # type commands, no mic (test)
- *   node experiments/call-mode/call.mjs --auto     # no wake word needed, Haiku decides
- *   node experiments/call-mode/call.mjs --file <file key or name>   # pin the Figma file
- *   node experiments/call-mode/call.mjs --dry      # show commands, draw nothing
+ * Started by `figma-cli call` (src/commands/call.js), which sets up the voice first.
+ *   --mic <index or name>   another mic than the Mac's default
+ *   --text                  type commands, no mic (test)
+ *   --auto                  no wake word needed, Haiku decides (figma-cli call default)
+ *   --file <key or name>    pin the Figma file
+ *   --dry                   show commands, draw nothing
+ *   --audio <file.wav>      play a 16 kHz mono recording instead of the mic (test)
  *
  * Everything runs through `claude -p` with your Claude login (monthly plan).
  * No API key and no API credits. ANTHROPIC_API_KEY is removed from the env
@@ -26,6 +27,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { tmpdir, homedir } from 'node:os';
 import { realpathSync, readFileSync } from 'node:fs';
+import { VOICE_PY, voiceEnv } from './setup.js';
 import { WAKE, UNDO, isWipeAll, langOf, isClearCommand, isGarbage, maybeDesign as maybeDesignIn, looksSimple, matchFileTab, parseNewFile, parseOpenFile } from './lib.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -33,8 +35,16 @@ const REPO = resolve(__dirname, '../..');
 const DESIGN_MODEL = process.env.CALL_MODEL || 'sonnet';      // complex jobs
 const SIMPLE_MODEL = process.env.CALL_SIMPLE_MODEL || 'haiku'; // simple jobs: faster, less usage
 
+// A `figma-cli` launcher for the agent's shell that runs THIS copy of the
+// CLI, so call mode works no matter how (or whether) figma-cli is on PATH.
+const SHIM_DIR = resolve(realpathSync(tmpdir()), 'figma-call-bin');
+
 // Env for every claude call: never an API key, so it always bills the plan.
-const planEnv = () => { const e = { ...process.env, MAX_THINKING_TOKENS: '0' }; delete e.ANTHROPIC_API_KEY; delete e.ANTHROPIC_AUTH_TOKEN; return e; };
+const planEnv = () => {
+  const e = { ...process.env, MAX_THINKING_TOKENS: '0', PATH: `${SHIM_DIR}:${process.env.PATH || ''}` };
+  delete e.ANTHROPIC_API_KEY; delete e.ANTHROPIC_AUTH_TOKEN;
+  return e;
+};
 
 // Run claude -p and return its parsed JSON result.
 function claude(argv, prompt, { cwd } = {}) {
@@ -117,7 +127,7 @@ class LiveClaude {
   stop() { if (this.p) { const p = this.p; this.p = null; p.stdin.end(); p.kill(); } }
 }
 
-const PY = process.env.CALL_PYTHON || `${process.env.HOME}/.local/pipx/venvs/mlx-whisper/bin/python`;
+const PY = process.env.CALL_PYTHON || VOICE_PY;
 const FOLLOW_UP_MS = 8000; // "Figma." alone, then the command in the next sentence
 
 const gray = (s) => `\x1b[90m${s}\x1b[0m`;
@@ -153,7 +163,8 @@ try {
   const auth = JSON.parse(execSync('claude auth status', { env: planEnv(), encoding: 'utf-8' }));
   if (!auth.loggedIn || auth.authMethod !== 'claude.ai') throw new Error(`auth is ${auth.authMethod}`);
 } catch (err) {
-  console.log(red(`claude is not logged in with your plan (${err.message}). Run: claude auth login`));
+  console.log(red('Call mode uses your Claude subscription through Claude Code. Open Claude Code, sign in with your Claude account and start call mode again.'));
+  if (process.env.CALL_DEBUG) console.log(gray(err.message));
   process.exit(1);
 }
 
@@ -405,6 +416,8 @@ async function prepareAgentDir() {
   const { mkdirSync, writeFileSync, readFileSync } = await import('node:fs');
   const { RULES_BODY } = await import(resolve(REPO, 'src/lib/agent-rules.js'));
   mkdirSync(AGENT_DIR, { recursive: true });
+  mkdirSync(SHIM_DIR, { recursive: true });
+  writeFileSync(`${SHIM_DIR}/figma-cli`, `#!/bin/sh\nexec "${process.execPath}" "${CLI_ENTRY}" "$@"\n`, { mode: 0o755 });
   // recipes.txt: phrase -> command mappings proven with local models (figmachat).
   // The agent goes straight to the right command instead of exploring.
   const recipes = readFileSync(resolve(__dirname, 'recipes.txt'), 'utf-8');
@@ -690,33 +703,21 @@ if (args.includes('--text')) {
   });
 } else {
   // ─── Mic mode ───
-  let mic = args[args.indexOf('--mic') + 1];
+  let mic = args.includes('--mic') ? args[args.indexOf('--mic') + 1] : '';
   // --audio <file>: play a recording instead of the mic (end-to-end tests).
   const AUDIO = args.includes('--audio') ? resolve(args[args.indexOf('--audio') + 1]) : null;
-  if (AUDIO) { process.env.CALL_AUDIO_FILE = AUDIO; mic = '0'; }
-  if (!AUDIO && !args.includes('--mic')) {
-    const out = execSync('ffmpeg -f avfoundation -list_devices true -i "" 2>&1 || true', { encoding: 'utf-8', shell: true });
-    const devices = [];
-    let inAudio = false;
-    for (const line of out.split('\n')) {
-      if (line.includes('AVFoundation audio devices')) { inAudio = true; continue; }
-      const m = inAudio && line.match(/\[(\d+)\] (.+)/);
-      if (m) devices.push(`[${m[1]}] ${m[2].trim()}`);
-    }
-    console.log('\nMicrophones:\n  ' + devices.join('\n  ') + '\n');
-    const rl = createInterface({ input: process.stdin, output: process.stdout });
-    mic = (await new Promise((r) => rl.question('Which mic? (Enter for 0): ', r))).trim() || '0';
-    rl.close();
-  }
-
-  console.log(gray('Loading whisper model…'));
+  if (AUDIO) { process.env.CALL_AUDIO_FILE = AUDIO; mic = ''; }
+  console.log(gray('Starting the speech model…'));
   warmUp();
-  const py = spawn(PY, [resolve(__dirname, 'listener.py'), mic], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const py = spawn(PY, [resolve(__dirname, 'listener.py'), mic], { env: { ...voiceEnv(), HF_HUB_OFFLINE: '1' }, stdio: ['ignore', 'pipe', 'inherit'] });
   let chain = Promise.resolve();
   createInterface({ input: py.stdout }).on('line', (line) => {
     let ev;
     try { ev = JSON.parse(line); } catch { return; }
-    if (ev.type === 'ready') console.log(green(`\nListening. ${HOW} Ctrl+C to stop.\n`));
+    if (ev.type === 'ready') console.log(green(`\nListening on "${ev.mic}". ${HOW} Press Ctrl+C to stop.\n`));
+    else if (ev.type === 'error' && ev.message === 'mic-blocked') {
+      console.log(red('Your Mac blocks the microphone for this app. Open System Settings > Privacy & Security > Microphone, turn on your terminal app (or Claude), then start call mode again.'));
+    }
     else if (ev.type === 'error' && AUDIO && /stream ended/.test(ev.message)) {
       // Recording finished: let the queue run out, then exit.
       chain.then(async () => {
@@ -728,6 +729,6 @@ if (args.includes('--text')) {
     else if (ev.type === 'error') console.log(red(ev.message));
     else if (ev.type === 'utterance') chain = chain.then(() => { spokenAt = ev.ended_at || null; return onUtterance(ev.text, ` (${ev.transcribe_ms} ms)`); });
   });
-  py.on('close', (code) => { if (AUDIO) return; console.log(red(`listener stopped (${code})`)); process.exit(1); });
+  py.on('close', (code) => { if (AUDIO) return; console.log(red(`The speech model stopped (${code}). Start call mode again.`)); process.exit(1); });
   process.on('SIGINT', () => { py.kill('SIGINT'); process.exit(0); });
 }

@@ -251,6 +251,43 @@ You never memorize commands. Claude knows them , you just describe the outcome.
 
 ---
 
+## Design by voice in your call (experimental)
+
+**Call mode** lets you design in Figma while you talk in Zoom, Google Meet or any other call. You talk normally and every design request lands in your Figma file. Small talk is ignored
+
+**Start it.** Open Claude Code in the figma-cli folder and say
+
+> Start call mode
+
+**Already using figma-cli?** Say this instead
+
+> Update figma-cli and start call mode
+
+A Terminal window opens. The first time macOS asks whether Terminal may use your microphone: click Allow
+
+**One-time download of about 860 MB**
+
+Call mode needs a speech model that turns your voice into text on your Mac. That model is why call mode is a much bigger download than figma-cli itself. It is not part of the normal install: the first start of call mode asks before anything is downloaded. To free the space again say "Remove the call mode voice" in Claude Code
+
+**Then just say things like**
+- "Add three pricing cards"
+- "Make the headline bigger"
+- "Open the file Website Redesign"
+- "Create a new file called Call Notes"
+- "Undo that"
+
+**What you need**
+- A Mac with an Apple chip (M1 or newer)
+- Figma connected in Browser Mode
+- Claude Code signed in with your Claude subscription. Call mode uses your plan and never an API key
+- English. Call mode understands English only for now
+
+Your voice is turned into text on your Mac. Only sentences that sound like design requests go to Claude
+
+Call mode is experimental. It can mishear a word or miss a request
+
+---
+
 ## Bring your own design system
 
 Have a brand or a design system? Put it in a single `DESIGN.md` file (colors, type, spacing) and tell Claude:
@@ -393,6 +430,7 @@ Prefer to keep everything on your machine? figma-cli also works with **local LLM
 - Screenshot-based verification (`verify --measure`) so the AI checks its own work by numbers
 - Enforces a **DESIGN.md spec** when recreating components (`spec --check`) , no eyeballing
 - Optional **voice control** (macOS): "create three pricing cards" out loud
+- **Call mode** (experimental, Mac with Apple chip): design by voice while you talk in a call , [details](#design-by-voice-in-your-call-experimental)
 
 **🔒 No strings (2)**
 - No API key, no cloud roundtrip, no plugin store waits
