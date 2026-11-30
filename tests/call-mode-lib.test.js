@@ -3,9 +3,9 @@ import assert from 'node:assert';
 import { WAKE, UNDO, isGarbage, maybeDesign, looksSimple, matchFileTab } from '../experiments/call-mode/lib.mjs';
 
 describe('call mode: wake word', () => {
-  for (const t of ['Figma, add a button', 'Hey Figma add a card', 'Okay figma, make it blue', 'Vigma, add text', 'So. Figma, add two circles'])
+  for (const t of ['Figma, add a button', 'Hey Figma add a card', 'Okay figma, make it blue', 'Vigma, add text', 'So. Figma, add two circles', 'Fichma, mach die Buttons grün', 'Fishma, use the shad ken variables', 'Fichmer, mach die Bittons grün', 'FIMA, wechsel mal zur Datei', 'Okay, Figma, add 3 cards', 'Pigma add a pricing section'])
     it(`wakes on "${t}"`, () => assert.ok(WAKE.test(t)));
-  for (const t of ['We built it in Figma last week', 'Today we want to design something', 'I love figma'])
+  for (const t of ['We built it in Figma last week', 'Today we want to design something', 'I love figma', 'Fischmarkt am Samstag', 'Firma Müller ruft an', 'Vitamin C hilft'])
     it(`stays asleep on "${t}"`, () => assert.ok(!WAKE.test(t)));
 });
 

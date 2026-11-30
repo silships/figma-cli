@@ -5,10 +5,12 @@
 // "grün", "weiß" and "fünf" never matched.
 const W = (alts) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${alts})(?![\\p{L}\\p{N}])`, 'iu');
 
+// Speech-to-text writes a German "Figma" as "Fichma", "Fishma", "Fichmer" or
+// "FIMA" (measured with Whisper and Apple's recognizer), so those count too.
 // Wake word only counts at the START of a sentence ("Figma, …" / "Hey Figma …").
 // "We built it in Figma" or "Today we want to design something" never trigger.
 export const WAKE = new RegExp(process.env.CALL_WAKE ||
-  '(?:^|[.!?]\\s+)\\W*(?:(?:hey|okay|ok|hi)[\\s,]+)?(?:f|v|ph)[iy]g+\\s?m[aäe]h?r?\\b[\\s,.:!?-]*', 'i');
+  '(?:^|[.!?]\\s+)\\W*(?:(?:hey|okay|ok|hi)[\\s,]+)?(?:f|v|ph|p)[iy](?:g+|ch|sch|sh|ck|k)?\\s?m[aäe]h?r?\\b[\\s,.:!?-]*', 'i');
 
 // "undo" / "mach das rückgängig", optionally after the wake word.
 export const UNDO = /^\W*(?:(?:hey\s+)?figma[\s,]*)?(?:please\s+|bitte\s+)?(?:undo(?: that| this| it)?(?: please)?|rückgängig|mach (?:das |es )?(?:bitte )?rückgängig)\W*$/i;
