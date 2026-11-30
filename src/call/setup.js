@@ -2,10 +2,12 @@
 // speech model, all inside ~/.figma-ds-cli/voice. Nothing else on the Mac is
 // touched, and `figma-cli call remove` deletes the whole folder.
 //
-// What is downloaded (about 860 MB): uv (a Python installer, 44 MB), Python
-// 3.12 (55 MB), Apple's MLX and helper packages (300 MB) and the English
-// Whisper small model (459 MB). No torch, numba or scipy: word timestamps are
-// not used, so listener.py stubs that module.
+// What stays on disk (about 650 MB): Python 3.12 (54 MB), Apple's MLX and
+// helper packages (300 MB) and Whisper small in 8 bit (282 MB). The 8 bit
+// model matched the full one (460 MB) on Sil's live recording and on 26 TTS
+// sentences, 4 bit lost words. uv (the installer, 43 MB) is deleted after
+// setup. No torch, numba or scipy: word timestamps are not used, so
+// listener.py stubs that module.
 import { existsSync, mkdirSync, rmSync, writeFileSync, readFileSync, statSync, readdirSync } from 'node:fs';
 import { execFileSync, spawn } from 'node:child_process';
 import { homedir } from 'node:os';
@@ -13,12 +15,12 @@ import { join } from 'node:path';
 
 export const VOICE_DIR = join(homedir(), '.figma-ds-cli', 'voice');
 export const VOICE_PY = join(VOICE_DIR, 'venv', 'bin', 'python');
-export const VOICE_MODEL = 'mlx-community/whisper-small-mlx';
-export const VOICE_SIZE = 'about 860 MB';
+export const VOICE_MODEL = 'mlx-community/whisper-small-mlx-8bit';
+export const VOICE_SIZE = 'about 650 MB';
 const READY = join(VOICE_DIR, 'ready.json');
 const UV_VERSION = '0.10.4';
 const PACKAGES = ['mlx==0.32.5', 'numpy==2.5.5', 'tiktoken==0.14.0', 'huggingface_hub==2.5.0', 'tqdm', 'more-itertools', 'sounddevice==0.5.2'];
-const VERSION = 1; // bump when the setup changes, so old installs redo it
+const VERSION = 2; // bump when the setup changes, so old installs redo it
 
 // Env for every voice process: models and caches stay in the voice folder.
 export const voiceEnv = () => ({
@@ -88,7 +90,13 @@ export async function setupVoice({ step = () => {} } = {}) {
   step(4, `Downloading the English speech model`);
   await run(VOICE_PY, ['-c', `from huggingface_hub import snapshot_download; snapshot_download(${JSON.stringify(VOICE_MODEL)})`], 'Speech model');
 
+  // Only the installer and its cache: not needed to run call mode.
   rmSync(join(VOICE_DIR, 'cache'), { recursive: true, force: true });
+  rmSync(join(VOICE_DIR, 'bin'), { recursive: true, force: true });
+  // Models from an older setup (version 1 used the 460 MB model).
+  const hub = join(VOICE_DIR, 'models', 'hub');
+  const keep = 'models--' + VOICE_MODEL.replace('/', '--');
+  try { for (const d of readdirSync(hub)) if (d.startsWith('models--') && d !== keep) rmSync(join(hub, d), { recursive: true, force: true }); } catch {}
   writeFileSync(READY, JSON.stringify({ version: VERSION, model: VOICE_MODEL, at: new Date().toISOString() }));
   return folderMB(VOICE_DIR);
 }

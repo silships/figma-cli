@@ -276,7 +276,7 @@ You never memorize commands. Claude knows them , you just describe the outcome.
 
 A Terminal window opens. The first time macOS asks whether Terminal may use your microphone: click Allow
 
-**One-time download of about 860 MB**
+**One-time download of about 650 MB**
 
 Call mode needs a speech model that turns your voice into text on your Mac. That model is why call mode is a much bigger download than figma-cli itself. It is not part of the normal install: the first start of call mode asks before anything is downloaded. To free the space again say "Remove the call mode voice" in Claude Code
 

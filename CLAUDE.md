@@ -63,7 +63,7 @@ CLI that controls Figma Desktop directly. No API key needed.
 | "the file uses our shared token library" / "colors came in white after import" | `figma-cli extract --resolve-remote` |
 | "open the file X" (also when it is not open yet) | `figma-cli open "X"` |
 | "create a new file" / "new file called X" | `figma-cli new` / `figma-cli new "X"` (lands in your drafts) |
-| "start call mode" / "design by voice in my call" (experimental) | `figma-cli call` (opens a Terminal window, first start asks for the 860 MB voice download) |
+| "start call mode" / "design by voice in my call" (experimental) | `figma-cli call` (opens a Terminal window, first start asks for the 650 MB voice download) |
 | "remove the call mode voice" | `figma-cli call remove` |
 | "work on the OTHER open file" / commands hit the wrong file | `FIGMA_FILE="File name" figma-cli <command>` |
 | "combine existing components into a variant set" | `figma-cli prop combine <ids> --name Button` |

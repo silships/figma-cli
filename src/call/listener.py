@@ -31,7 +31,7 @@ FRAME = RATE // 20            # 50 ms
 SILENCE_FRAMES = 20           # 1.0 s pause ends an utterance (the classifier joins split sentences)
 MIN_SPEECH_FRAMES = 6         # ignore blips shorter than 0.3 s
 MAX_FRAMES = 30 * 20          # cut at 30 s
-MODEL = os.environ.get("CALL_WHISPER_MODEL", "mlx-community/whisper-small-mlx")
+MODEL = os.environ.get("CALL_WHISPER_MODEL", "mlx-community/whisper-small-mlx-8bit")
 LANG = os.environ.get("CALL_LANG", "en") or None
 
 

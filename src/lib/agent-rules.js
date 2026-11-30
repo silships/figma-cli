@@ -75,7 +75,7 @@ Helpers available inside \`eval\` (they handle the Figma pitfalls for you):
 - Files: \`figma-cli open "<name>"\` opens a file by name (recent files and Figma's search),
   \`figma-cli new ["<name>"]\` creates one in the drafts. Then pin it: FIGMA_FILE="<name>".
 - Call mode, experimental ("start call mode", "design by voice in my call"): \`figma-cli call\`.
-  Say first: "A Terminal window opens. The first time it asks to download about 860 MB for the voice
+  Say first: "A Terminal window opens. The first time it asks to download about 650 MB for the voice
   and macOS asks for the microphone." It needs Figma connected in Browser Mode. "Remove the call mode
   voice": \`figma-cli call remove\`. English only, Macs with an Apple chip only.
 - Components from a TEAM LIBRARY ("use the button from our library"): \`figma-cli library search "button"\`,

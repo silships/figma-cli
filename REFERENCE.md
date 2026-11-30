@@ -171,7 +171,7 @@ node src/index.js styles                       # List the file's text styles (lo
 node src/index.js styles --json                # Same, machine-readable
 node src/index.js open "File name"             # Open a file by name (recent files + Figma search), in the browser
 node src/index.js new ["File name"]            # Create a new design file in your drafts and open it
-node src/index.js call                          # Experimental: design by voice in a call (one-time ~860 MB voice download)
+node src/index.js call                          # Experimental: design by voice in a call (one-time ~650 MB voice download)
 node src/index.js call setup|remove             # Download or delete the call mode voice
 ```
 

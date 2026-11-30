@@ -1,6 +1,6 @@
 // Command: call — design in Figma by voice while you talk in a video call.
 // Experimental. The voice (speech model) is a one-time download of about
-// 860 MB into ~/.figma-ds-cli/voice, asked for before anything is downloaded.
+// 650 MB into ~/.figma-ds-cli/voice, asked for before anything is downloaded.
 //
 //   figma-cli call            start (sets up the voice first if needed)
 //   figma-cli call setup      only download the voice
