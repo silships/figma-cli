@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.5.0 (2026-11-30)
+
+### Added
+
+- **Call mode (experimental):** `figma-cli call` lets you design in Figma by voice while you talk in Zoom, Google Meet or any other call. In Claude Code say "Start call mode". It opens its own Terminal window, listens with the Mac's default mic and builds every design request in the open Figma file. English only, Macs with an Apple chip only
+- Call mode needs a **one-time download of about 860 MB** for the speech model. That is why it is much bigger than figma-cli itself. The first start asks before anything is downloaded. Everything goes into `~/.figma-ds-cli/voice` and `figma-cli call remove` deletes it again
+- `figma-cli open "<name>"` opens a Figma file by name from your recent files and Figma's file search. `figma-cli new ["<name>"]` creates a design file in your drafts
+- `figma-cli library search` and `figma-cli library use "<name>"` find and place components from your team libraries by name
+- Safe Mode drives two open files at once with one daemon per session (#63)
+
 ## 2.4.0 (2026-11-19)
 
 Thanks to everyone who sent a pull request. Each change below names the PR it came from.
