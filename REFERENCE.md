@@ -168,6 +168,8 @@ node src/index.js node delete "1:234"          # Delete by ID
 
 ```bash
 node src/index.js styles                       # List the file's text styles (local + library styles in use)
+node src/index.js open "File name"             # Open a file by name (recent files + Figma search), in the browser
+node src/index.js new ["File name"]            # Create a new design file in your drafts and open it
 node src/index.js styles --json                # Same, machine-readable
 ```
 

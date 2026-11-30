@@ -19,14 +19,14 @@
  *
  * Env: CALL_MODEL, CALL_CLASSIFIER_MODEL, CALL_WHISPER_MODEL, CALL_LANG, CALL_WAKE (regex)
  */
-import { spawn, execSync, execFileSync } from 'node:child_process';
+import { spawn, execSync, execFileSync, execFile } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { tmpdir, homedir } from 'node:os';
 import { realpathSync, readFileSync } from 'node:fs';
-import { WAKE, UNDO, isWipeAll, langOf, isClearCommand, isGarbage, maybeDesign as maybeDesignIn, looksSimple, matchFileTab } from './lib.mjs';
+import { WAKE, UNDO, isWipeAll, langOf, isClearCommand, isGarbage, maybeDesign as maybeDesignIn, looksSimple, matchFileTab, parseNewFile, parseOpenFile } from './lib.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(__dirname, '../..');
@@ -246,6 +246,7 @@ async function trySwitchFile(text) {
   try { pages = (await (await fetch(`${CDP}/json`)).json()).filter((p) => p.type === 'page'); } catch { return false; }
   const hit = matchFileTab(text, pages);
   if (!hit) return false;
+  await idle();
   const key = hit.key;
   // With --file the pin is only the start file: a spoken switch moves it.
   if (FIXED_FILE) {
@@ -269,6 +270,61 @@ async function trySwitchFile(text) {
   return true;
 }
 
+
+// A file switch must not overtake a design job that is still queued: the job
+// would land in the new file. Wait for the queue first.
+async function idle() { while (busy || jobs.length) await new Promise((r) => setTimeout(r, 200)); }
+
+// ─── New file / open a file that is not open yet ───
+// `figma-cli new` and `figma-cli open` do the browser work and bring the tab
+// to the front; call mode then binds to it like after a spoken switch.
+const runCli = (args) => new Promise((res) => {
+  execFile('node', [CLI, ...args, '--json'], { env: process.env, encoding: 'utf-8', timeout: 90000 }, (err, stdout, stderr) => {
+    const line = String(stdout || '').trim().split('\n').pop();
+    try { return res(JSON.parse(line)); } catch {}
+    res({ ok: false, error: String(stderr || err?.message || 'no answer').replace(/\u001b\[[0-9;]*m/g, '').replace(/^✗ /, '').trim() });
+  });
+});
+
+async function bindTo(key) {
+  if (FIXED_FILE) {
+    process.env.FIGMA_FILE = key;
+    await ensureBound(key).catch((err) => console.log(`${ts()} ${red('✗ ' + err.message)}`));
+    agentFor(key).warm();
+  } else {
+    await followOpenFile().catch((err) => console.log(`${ts()} ${red('✗ ' + err.message)}`));
+    agentFor(currentKey).warm();
+  }
+}
+
+async function tryNewFile(text) {
+  const nf = parseNewFile(text);
+  if (!nf) return false;
+  const label = nf.name ? `"${nf.name}"` : 'an untitled file';
+  if (DRY) { console.log(`${ts()} ${gray(text)} ${cyan(`→ would create ${label}`)}`); return true; }
+  await idle();
+  console.log(`${ts()} ${gray(text)} ${cyan(`→ creating ${label}…`)}`);
+  const r = await runCli(nf.name ? ['new', nf.name] : ['new']);
+  if (!r.ok) { console.log(`${ts()} ${red('✗ ' + r.error)}`); return true; }
+  console.log(`${ts()} ${green('✓')} created "${r.name}" in your drafts`);
+  await bindTo(r.key);
+  return true;
+}
+
+async function tryOpenFile(text) {
+  const of = parseOpenFile(text);
+  if (!of) return false;
+  if (DRY) { console.log(`${ts()} ${gray(text)} ${cyan(`→ would open "${of.name}"`)}`); return true; }
+  await idle();
+  const r = await runCli(['open', of.name]);
+  if (!r.ok) {
+    console.log(`${ts()} ${gray(text)} ${red('✗ ' + r.error)}`);
+    return true;
+  }
+  console.log(`${ts()} ${gray(text)} ${cyan(`→ ${r.state} ${r.name}`)}`);
+  await bindTo(r.key);
+  return true;
+}
 
 // ─── Design runner: one live Claude process per Figma file ───
 // A new file gets a new process, so nothing the agent learned about the old
@@ -557,7 +613,9 @@ let armedUntil = 0;
 
 async function onUtterance(text, meta = '') {
   if (isGarbage(text)) return;
+  if (await tryNewFile(text)) return;
   if (await trySwitchFile(text)) return;
+  if (await tryOpenFile(text)) return;
   // Undo waits in the queue: it must hit what the user saw last, not a job still running.
   if (isWipeAll(text)) {
     console.log(`${ts()} ${gray(text)} ${yellow('→ not deleting: say what to delete, e.g. "delete the buttons" or "delete what you just made"')}`);

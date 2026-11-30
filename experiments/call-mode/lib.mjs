@@ -115,3 +115,46 @@ const LAYER_START = new RegExp(`${LEAD}(?:hide|unhide|lock|unlock|group|ungroup|
 const LAYER_THING = W('layers?|ebene\\p{L}*|groups?|gruppe\\p{L}*|frames?|cards?|buttons?|texts?|titles?|headlines?|images?|icons?|rectangles?|circles?|shapes?|navbar|header|footer|sidebar|sections?|components?|instances?|karte\\p{L}*|bild\\p{L}*|rechteck\\p{L}*|kreis\\p{L}*');
 export const isClearCommand = (text) => text.length < 160 &&
   ((FAST_START.test(text) && THING.test(text)) || (LAYER_START.test(text) && LAYER_THING.test(text)));
+
+// ─── Create a new file / open a file that is not open yet ───
+// Both run `figma-cli new` / `figma-cli open`. The sentence must START with
+// the verb (after the wake word and fillers): "We should create a new file
+// structure" or "I opened a file yesterday" are conversation.
+const FILLER = /^(?:(?:hey|ok(?:ay)?|so|and|und|now|jetzt|also|bitte|please|can you|could you|kannst du|könntest du|let'?s|lass uns|mal)[\s,]+)*/iu;
+function commandBody(text) {
+  const m = text.match(WAKE);
+  const woke = !!m;
+  let body = woke ? text.slice(m.index + m[0].length) : text;
+  body = body.replace(/^[\s,.:;!?-]+/, '').replace(FILLER, '').replace(/[\s.!?]+$/u, '').trim();
+  return { woke, body };
+}
+const unquote = (s) => s.replace(/^["'„“”‚‘’]+|["'„“”‚‘’]+$/gu, '').trim();
+const NAME_KEY = /^(?:called|named|with the name|namens|mit (?:dem )?namen)\s+/iu;
+
+export function parseNewFile(text) {
+  const { body } = commandBody(text);
+  const m = body.match(/^(?:(?:create|make|start|open|add|erstell\p{L}*|mach\p{L}*|leg\p{L}*|öffne\p{L}*)\s+(?:mal\s+)?(?:(?:a|an|ein|eine|einen)\s+)?)?(?:new|neue[nrs]?)\s+(?:figma\s+|design\s+)?(?:file|datei)(?=$|[\s.,!?"'„“])(.*)$/iu);
+  if (!m) return null;
+  let rest = m[1].replace(/^[\s,]+/, '').replace(/\s+an$/iu, '').trim();
+  let name = '';
+  if (NAME_KEY.test(rest)) name = unquote(rest.replace(NAME_KEY, ''));
+  else if (/^["'„“]/.test(rest)) name = unquote(rest);
+  else if (rest) return null; // "a new file structure", "a new file for …": not a plain create
+  return { name };
+}
+
+export function parseOpenFile(text) {
+  const { woke, body } = commandBody(text);
+  const m = body.match(/^(open|öffne\p{L}*|switch (?:back )?to|go (?:back )?to|wechsel\p{L}* (?:mal )?(?:zu|zur|in|nach)|geh\p{L}* (?:mal )?(?:zu|zur|in))\s+(?:mal\s+)?(.+)$/iu);
+  if (!m) return null;
+  let rest = m[2];
+  if (/(?<![\p{L}])(?:new|neue[nrs]?)(?![\p{L}])/iu.test(rest)) return null;
+  const hasFile = /(?<![\p{L}])(?:file|datei)(?![\p{L}])/iu.test(rest);
+  // "open X" after the wake word is enough; "switch to X" always needs the word file.
+  if (!hasFile && !(woke && /^(?:open|öffne)/iu.test(m[1]))) return null;
+  rest = rest.replace(/^(?:the|die|das|den|der)\s+/iu, '').replace(/^(?:file|datei)\s+/iu, '')
+    .replace(NAME_KEY, '').replace(/\s+(?:file|datei)$/iu, '');
+  const name = unquote(rest);
+  if (!name || name.split(/\s+/).length > 6) return null;
+  return { name };
+}

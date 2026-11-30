@@ -96,13 +96,13 @@ export async function probeBrowserCdp(port) {
 }
 
 // Run one expression in a tab's page context. Resolves null on any failure.
-export function evalInTab(wsUrl, expression, timeoutMs = 3000) {
+export function evalInTab(wsUrl, expression, timeoutMs = 3000, { awaitPromise = false } = {}) {
   return new Promise((resolve) => {
     let done = false;
     const finish = (v) => { if (done) return; done = true; clearTimeout(t); try { ws.close(); } catch {} resolve(v); };
     const t = setTimeout(() => finish(null), timeoutMs);
     const ws = new WebSocket(wsUrl);
-    ws.on('open', () => ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true } })));
+    ws.on('open', () => ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise } })));
     ws.on('message', (d) => { try { const m = JSON.parse(d); if (m.id === 1) finish(m.result?.result?.value ?? null); } catch { finish(null); } });
     ws.on('error', () => finish(null));
   });
@@ -111,7 +111,7 @@ export function evalInTab(wsUrl, expression, timeoutMs = 3000) {
 // When the Figma desktop app is installed, figma.com hands a file off to it
 // and shows "Opened … in Figma app / Open here instead". Click that link so
 // the file loads in the browser. Returns 'loaded', 'handoff' or 'loading'.
-const TAB_STATE_JS = `(() => {
+export const TAB_STATE_JS = `(() => {
   const link = document.querySelector('[class*="desktop_app_interstitial--link"]');
   if (link) { link.click(); return 'handoff'; }
   // The file browser also titles itself "… – Figma": require the editor canvas.
@@ -151,7 +151,7 @@ export async function settleFileTab(port, { waitMs = 30000, stable = true } = {}
 // file browser first and routing to the file inside the web app does not.
 export const FIGMA_HOME = 'https://www.figma.com/files/recents-and-sharing';
 
-const routeJs = (path) => `(() => {
+export const routeJs = (path) => `(() => {
   if (!/ – Figma$| - Figma$/.test(document.title)) return 'wait';
   history.pushState({}, '', ${JSON.stringify(path)});
   dispatchEvent(new PopStateEvent('popstate'));

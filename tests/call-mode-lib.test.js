@@ -97,3 +97,38 @@ describe('call mode: file names with numbers', () => {
   it('"go back to the CLI test file" -> CLI-Test', () => assert.strictEqual(matchFileTab('Okay, go back to the CLI test file.', pages)?.name, 'CLI-Test'));
   it('no switch without a file name', () => assert.strictEqual(matchFileTab('I opened a file yesterday that was really slow.', pages), null));
 });
+
+import { parseNewFile, parseOpenFile } from '../experiments/call-mode/lib.mjs';
+describe('call mode: create a new file', () => {
+  const cases = [
+    ['Create a new file', ''],
+    ['Figma, create a new file.', ''],
+    ['Make a new file called Pricing Page', 'Pricing Page'],
+    ["Let's create a new file named Onboarding Flow.", 'Onboarding Flow'],
+    ['Create new file "Call Test Four"', 'Call Test Four'],
+    ['New file called Moodboard', 'Moodboard'],
+    ['Erstell eine neue Datei', ''],
+    ['Erstelle eine neue Datei namens Preisseite.', 'Preisseite'],
+    ['Leg mal eine neue Datei mit dem Namen Call Test Vier an', 'Call Test Vier'],
+  ];
+  for (const [t, name] of cases) it(`"${t}" -> "${name}"`, () => assert.deepStrictEqual(parseNewFile(t), { name }));
+  for (const t of ['We should create a new file structure next quarter', 'I opened a new file yesterday', 'Add a new card to the file', 'Create a new button'])
+    it(`not a new file: "${t}"`, () => assert.strictEqual(parseNewFile(t), null));
+});
+
+describe('call mode: open a file by name', () => {
+  const cases = [
+    ['Open the file CLI Experiments', 'CLI Experiments'],
+    ['Figma, open CLI Experiments.', 'CLI Experiments'],
+    ['Open the CLI Experiments file', 'CLI Experiments'],
+    ['Can you open the file called Background Test?', 'Background Test'],
+    ['Öffne die Datei CLI Experiments', 'CLI Experiments'],
+    ['Figma, öffne mal CLI Experiments', 'CLI Experiments'],
+    ['Switch to the Call Test Four file', 'Call Test Four'],
+    ['Go back to the file CLI Experiments.', 'CLI Experiments'],
+    ['Wechsel mal zur Datei Call Test Vier', 'Call Test Vier'],
+  ];
+  for (const [t, name] of cases) it(`"${t}" -> "${name}"`, () => assert.deepStrictEqual(parseOpenFile(t), { name }));
+  for (const t of ['Open it in a new tab later', 'We will open the meeting at nine', 'Open the menu on the card', 'I opened a file yesterday', 'Open a new file', 'Öffne mal CLI Experiments', 'Switch to dark mode', 'Go to the next page'])
+    it(`not an open command: "${t}"`, () => assert.strictEqual(parseOpenFile(t), null));
+});

@@ -61,6 +61,8 @@ CLI that controls Figma Desktop directly. No API key needed.
 | "make these frames a variant set" / "combine into variants" | `figma-cli variants from <ids> --property Size --values Small,Medium,Large --name Button` |
 | "combine these into ONE component with several properties" (variant × size × state) | `figma-cli variants from auto --multi --name Button` |
 | "the file uses our shared token library" / "colors came in white after import" | `figma-cli extract --resolve-remote` |
+| "open the file X" (also when it is not open yet) | `figma-cli open "X"` |
+| "create a new file" / "new file called X" | `figma-cli new` / `figma-cli new "X"` (lands in your drafts) |
 | "work on the OTHER open file" / commands hit the wrong file | `FIGMA_FILE="File name" figma-cli <command>` |
 | "combine existing components into a variant set" | `figma-cli prop combine <ids> --name Button` |
 | "create a slot" | `figma-cli slot create "Name"` |
