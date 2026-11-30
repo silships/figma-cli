@@ -140,6 +140,28 @@ const ts = () => new Date().toTimeString().slice(0, 8);
 
 const args = process.argv.slice(2);
 
+// One call mode at a time. Every running copy hears the mic, so two windows
+// ran every request twice and fought over the Figma connection ("fetch
+// failed", a website built and removed again). A new start stops the old one.
+{
+  const { mkdirSync, writeFileSync, readFileSync: readF, rmSync } = await import('node:fs');
+  const pidFile = `${homedir()}/.figma-ds-cli/call.pid`;
+  try {
+    const old = Number(readF(pidFile, 'utf-8'));
+    if (old && old !== process.pid) {
+      let cmd = '';
+      try { cmd = execFileSync('ps', ['-o', 'command=', '-p', String(old)], { encoding: 'utf-8' }); } catch {}
+      if (cmd.includes('call.mjs')) {
+        process.kill(old, 'SIGINT');
+        console.log(yellow('Stopped call mode in the other window. Only one can listen at a time.'));
+      }
+    }
+  } catch {}
+  mkdirSync(`${homedir()}/.figma-ds-cli`, { recursive: true });
+  writeFileSync(pidFile, String(process.pid));
+  process.on('exit', () => { try { if (Number(readF(pidFile, 'utf-8')) === process.pid) rmSync(pidFile); } catch {} });
+}
+
 // --file <name or file key>: pin every command to one open Figma file.
 // Without it, every command goes to the Figma file that is visible in Chrome.
 const FIXED_FILE = args.includes('--file');
