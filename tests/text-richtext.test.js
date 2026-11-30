@@ -22,6 +22,16 @@ describe('parseTextRuns', () => {
     assert.equal(text.slice(boldRun.start, boldRun.end), 'bold');
   });
 
+  it('treats a <Text> nested in a <Text> like a span (no raw JSX in the text)', () => {
+    // The outer regex stops at the inner </Text>, so the content arrives cut like this.
+    const { text, runs } = client.parseTextRuns('$18<Text size={16} color="#6b5444"> / bag');
+    assert.equal(text, '$18 / bag');
+    const small = runs.find(r => r.style.size === 16);
+    assert.ok(small, 'has a size-16 run');
+    assert.equal(text.slice(small.start, small.end), ' / bag');
+    assert.equal(small.style.color, '#6b5444');
+  });
+
   it('reads span overrides (color, weight)', () => {
     const { text, runs } = client.parseTextRuns('x <span color="#FAFAFA" weight="bold">cli</span> y');
     assert.equal(text, 'x cli y');

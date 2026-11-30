@@ -61,6 +61,11 @@ export function maybeDesign(text, recent = []) {
 export const looksSimple = (t) => t.length < 90 &&
   !/variation|variant|redesign|layout|landing|dashboard|page|site|webseite|hero|screen|component|style|cool|better|improve|creative|look|footer|header|navbar|pricing|animat|fade|stagger/i.test(t);
 
+// Whole pages and screens get the strongest model: Sonnet's websites looked
+// generic (Sil, 30.11.2026). Small edits to an existing page stay on Sonnet/Haiku.
+export const looksBig = (t) => /\b(?:web\s?site|webseite|landing\s?page|home\s?page|page for|app screen|screens?\b|dashboard|redesign|onboarding flow|pricing page|portfolio)/i.test(t) &&
+  !/\b(?:bigger|smaller|darker|lighter|rename|move|delete|remove|hide|lock|undo|color of|font of)\b/i.test(t);
+
 // ─── File switch by name ───
 // Speech-to-text writes "Call Test 2" or "Call Test Two": number words become
 // digits on both sides, so either spelling finds the tab.

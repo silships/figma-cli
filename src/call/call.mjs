@@ -28,12 +28,13 @@ import { randomUUID } from 'node:crypto';
 import { tmpdir, homedir } from 'node:os';
 import { realpathSync, readFileSync } from 'node:fs';
 import { VOICE_PY, voiceEnv } from './setup.js';
-import { WAKE, UNDO, isWipeAll, langOf, isClearCommand, isGarbage, maybeDesign as maybeDesignIn, looksSimple, matchFileTab, parseNewFile, parseOpenFile } from './lib.mjs';
+import { WAKE, UNDO, isWipeAll, langOf, isClearCommand, isGarbage, maybeDesign as maybeDesignIn, looksSimple, looksBig, matchFileTab, parseNewFile, parseOpenFile } from './lib.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(__dirname, '../..');
 const DESIGN_MODEL = process.env.CALL_MODEL || 'sonnet';      // complex jobs
 const SIMPLE_MODEL = process.env.CALL_SIMPLE_MODEL || 'haiku'; // simple jobs: faster, less usage
+const BIG_MODEL = process.env.CALL_BIG_MODEL || 'opus';        // websites and whole screens: best design quality
 
 // A `figma-cli` launcher for the agent's shell that runs THIS copy of the
 // CLI, so call mode works no matter how (or whether) figma-cli is on PATH.
@@ -555,7 +556,8 @@ const DRY = args.includes('--dry'); // show what would run, draw nothing
 
 let spokenAt = null; // wall clock when the current utterance ended (mic/audio mode)
 function enqueue(command, level) {
-  const model = (level || (looksSimple(command) ? 'simple' : 'complex')) === 'simple' ? SIMPLE_MODEL : DESIGN_MODEL;
+  const model = looksBig(command) ? BIG_MODEL
+    : (level || (looksSimple(command) ? 'simple' : 'complex')) === 'simple' ? SIMPLE_MODEL : DESIGN_MODEL;
   if (DRY) { console.log(`${ts()} ${cyan('▶ [dry] ' + command)} ${gray(model)}`); return; }
   jobs.push({ command, model, spokenAt });
   pump();

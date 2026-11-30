@@ -1383,7 +1383,7 @@ export class FigmaClient {
       text += decoded;
       runs.push({ start, end: text.length, style: curStyle() });
     };
-    const tagRe = /<(\/?)(b|strong|em|i|u|span)((?:\s+[^>]*)?)>/gi;
+    const tagRe = /<(\/?)(b|strong|em|i|u|span|Text)((?:\s+[^>]*)?)>/gi;
     let last = 0, m;
     while ((m = tagRe.exec(inner)) !== null) {
       pushPlain(inner.slice(last, m.index));
