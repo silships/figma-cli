@@ -16,7 +16,7 @@ import { withHeadlessPage } from '../lib/headless-page.js';
 import { themePairs, snapshotUrl } from '../lib/web-to-figma.js';
 import { evalBig, buildPage } from '../lib/recreate.js';
 import {
-  inject, ANALYZE_JS, TOKENS_JS, BIND_JS, FILL_JS, DARK_JS, FIND_MODE_JS, RESOLVE_JS, UPDATE_DARK_JS,
+  inject, ANALYZE_JS, TOKENS_JS, BIND_JS, FILL_JS, DARK_JS, FIND_MODE_JS, RESOLVE_JS, UPDATE_DARK_JS, PREFIX_JS,
   shortName, planColors, planTypes, styleguideJsx,
 } from '../lib/styleguide.js';
 
@@ -64,7 +64,9 @@ program
       const target = await resolveFrame(frame);
       spinner.text = `Reading colors, type and components of "${target.name}"...`;
       const a = await evalBig(inject(ANALYZE_JS, { id: target.id }));
-      const prefix = options.name || shortName(a.name);
+      // a page rebuilt in its dark theme gets its own "… Dark" styles
+      const base = options.name || shortName(a.name) + (a.source && a.source.theme === 'dark' ? ' Dark' : '');
+      const prefix = await evalBig(inject(PREFIX_JS, { prefix: base, frameId: a.id }));
       const src = a.source && a.source.url && a.source.theme !== 'dark' ? a.source.url : null;
       const job = src ? siteJob(src, !!options.dark) : null;
       const plan0 = planColors(a);
@@ -72,7 +74,7 @@ program
 
       spinner.text = 'Creating variables and styles...';
       const made = await evalBig(inject(TOKENS_JS, {
-        collection: `${prefix} Colors`, prefix,
+        collection: `${prefix} Colors`, prefix, frameId: a.id,
         tokens: plan0.tokens.map(({ name, role, light, dark }) => ({ name, role, light, dark })),
         types: types.map(({ key, family, style, size, lineHeight, letterSpacing, full }) => ({ key, family, style, size, lineHeight, letterSpacing, full })),
         shadows: a.shadows.map(({ key, effects }) => ({ key, effects })),

@@ -223,6 +223,7 @@ const DATA = __DATA__;
 const rgb = (h) => ({ r: parseInt(h.slice(1, 3), 16) / 255, g: parseInt(h.slice(3, 5), 16) / 255, b: parseInt(h.slice(5, 7), 16) / 255 });
 let coll = (await figma.variables.getLocalVariableCollectionsAsync()).find((c) => c.name === DATA.collection);
 if (!coll) coll = figma.variables.createVariableCollection(DATA.collection);
+if (DATA.frameId) coll.setSharedPluginData('figma_cli', 'frame', DATA.frameId);
 const light = coll.modes[0];
 if (light.name !== 'Light') coll.renameMode(light.modeId, 'Light');
 let dark = coll.modes.find((m) => m.name === 'Dark');
@@ -544,4 +545,22 @@ const DATA = __DATA__;
 const rgb = (h) => ({ r: parseInt(h.slice(1, 3), 16) / 255, g: parseInt(h.slice(3, 5), 16) / 255, b: parseInt(h.slice(5, 7), 16) / 255 });
 for (const t of DATA.tokens) { const v = await figma.variables.getVariableByIdAsync(DATA.vars[t.name]); if (v) v.setValueForMode(DATA.darkModeId, rgb(t.dark)); }
 return true;
+`;
+
+// A collection and style prefix of its own for every frame. Two frames with
+// the same name (a page and its dark rebuild) used to share one collection,
+// and the second run overwrote the Light values of the first: the light page
+// showed white text. The collection remembers its frame.
+export const PREFIX_JS = `
+const DATA = __DATA__;
+const colls = await figma.variables.getLocalVariableCollectionsAsync();
+const ownerOf = async (c) => { const id = c.getSharedPluginData('figma_cli', 'frame'); return id && await figma.getNodeByIdAsync(id) ? id : null; };
+for (let i = 1; i < 50; i++) {
+  const prefix = i === 1 ? DATA.prefix : DATA.prefix + ' ' + i;
+  const c = colls.find((x) => x.name === prefix + ' Colors');
+  if (!c) return prefix;
+  const owner = await ownerOf(c);
+  if (!owner || owner === DATA.frameId) return prefix;
+}
+return DATA.prefix + ' ' + Date.now();
 `;
