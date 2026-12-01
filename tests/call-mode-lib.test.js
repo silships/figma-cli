@@ -176,3 +176,15 @@ it('rebuilding a website by URL uses the big model', () => {
   assert.ok(looksBig('Rebuild stripe.com'));
   assert.ok(!looksBig('Make the button bigger'));
 });
+
+describe('spoken file names', () => {
+  it('reads a name after "call it," with the comma speech recognition adds', () => {
+    assert.deepStrictEqual(parseNewFile('Create a new file in Figma, call it, acme marketing site'), { name: 'Acme marketing site' });
+    assert.deepStrictEqual(parseNewFile('create a new file, name it: Landing'), { name: 'Landing' });
+  });
+  it('never opens a file for "open the file" without a name', () => {
+    assert.deepStrictEqual(parseOpenFile('Open the file'), { name: '', vague: true });
+    assert.deepStrictEqual(parseOpenFile('Figma, open it'), { name: '', vague: true });
+    assert.deepStrictEqual(parseOpenFile('open the file CLI Test'), { name: 'CLI Test' });
+  });
+});

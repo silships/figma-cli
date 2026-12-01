@@ -375,6 +375,11 @@ async function tryRenameFile(text) {
 async function tryOpenFile(text) {
   const of = parseOpenFile(text);
   if (!of) return false;
+  if (of.vague) {
+    // no name: never guess, a guess opened an unrelated file
+    console.log(`${ts()} ${gray(text)} ${cyan('→ which file? Say its name, like "open the file Landing Page"')}`);
+    return true;
+  }
   if (DRY) { console.log(`${ts()} ${gray(text)} ${cyan(`→ would open "${of.name}"`)}`); return true; }
   await idle();
   const r = await runCli(['open', of.name]);

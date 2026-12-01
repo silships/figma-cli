@@ -136,7 +136,8 @@ function commandBody(text) {
   return { woke, body };
 }
 const unquote = (s) => s.replace(/^["'„“”‚‘’]+|["'„“”‚‘’]+$/gu, '').trim();
-const NAME_KEY = /^(?:called|named|titled|with the name|namens|mit (?:dem )?namen|(?:(?:and|und)\s+)?(?:call|name|nenn\p{L}*)\s+(?:it|that|sie|die|es)(?:\s+mal)?)\s+/iu;
+// Speech recognition puts commas anywhere: "call it, Acme Website".
+const NAME_KEY = /^(?:called|named|titled|with the name|namens|mit (?:dem )?namen|(?:(?:and|und)\s+)?(?:call|name|nenn\p{L}*)\s+(?:it|that|sie|die|es)(?:\s+mal)?)[\s,:;]+/iu;
 
 const NEW_TAIL = /[\s,]*(?:(?:and|und)\s+(?:then\s+)?(?:open|switch to|go to|show|öffne|zeig\p{L}*)\s+(?:it|me it|sie|die)(?:\s+(?:for me|mir))?|(?:and|und)\s+(?:mach|mache)\s+(?:sie|die)\s+auf|for me|please|bitte|right now|now|jetzt)[\s.,!?]*$/iu;
 
@@ -152,6 +153,8 @@ export function parseNewFile(text) {
   if (NAME_KEY.test(rest)) name = unquote(rest.replace(NAME_KEY, '').replace(/[\s,]+$/, ''));
   else if (/^["'„“]/.test(rest)) name = unquote(rest);
   else if (rest) return null; // "a new file structure", "a new file for …": not a plain create
+  // speech recognition writes "acme website": a file name starts with a capital
+  if (name) name = name.charAt(0).toUpperCase() + name.slice(1);
   return { name };
 }
 
@@ -166,8 +169,11 @@ export function parseOpenFile(text) {
   if (!hasFile && !(woke && /^(?:open|öffne)/iu.test(m[1]))) return null;
   rest = rest.replace(/^(?:the|die|das|den|der)\s+/iu, '').replace(/^(?:file|datei)\s+/iu, '')
     .replace(NAME_KEY, '').replace(/\s+(?:file|datei)$/iu, '');
-  const name = unquote(rest);
+  const name = unquote(rest.replace(/^[\s,]+|[\s,]+$/g, ''));
   if (!name || name.split(/\s+/).length > 6) return null;
+  // "open the file", "open it", "open this one": no name to look up. Matching
+  // "file" against the file list opened whatever had "file" in its name.
+  if (/^(?:(?:the|this|that|my|our|a|die|das|diese\p{L}*)\s+)?(?:file|datei|figma|it|this|that|one|this one|that one|es|sie)$/iu.test(name)) return { name: '', vague: true };
   return { name };
 }
 
