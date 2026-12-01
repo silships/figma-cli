@@ -20,6 +20,9 @@ export function snapshotPage(opts) {
   const stats = { frames: 0, texts: 0, svgs: 0, rasters: 0, skippedFixed: 0, truncated: false };
   let count = 0;
   const els = (window.__fcEls = []);
+  // every element whose color the snapshot used, to read its dark color later
+  const pairs = (window.__fcPair = new Map());
+  const reg = (el, kind) => { const k = pairs.get(el) || {}; k[kind] = true; pairs.set(el, k); };
   const rasters = [];
 
   // ---- colors: any CSS color (rgb, oklch, lab, color-mix) to {r,g,b,a} 0..1
@@ -177,7 +180,7 @@ export function snapshotPage(opts) {
     const p = { fills: [], effects: [], radius: radii(cs, r.w, r.h) };
     let rasterBg = false;
     const bg = color(cs.backgroundColor);
-    if (bg) p.fills.push({ type: 'solid', c: bg });
+    if (bg) { p.fills.push({ type: 'solid', c: bg }); reg(el, 'fill'); }
     if (cs.backgroundImage && cs.backgroundImage !== 'none' && cs.backgroundClip !== 'text' && cs.webkitBackgroundClip !== 'text') {
       const layers = splitTop(cs.backgroundImage);
       const g = layers.length === 1 ? parseLinear(layers[0]) : null;
@@ -189,6 +192,7 @@ export function snapshotPage(opts) {
     }));
     const vis = sides.filter((s) => s.w > 0 && s.c);
     if (vis.length) {
+      reg(el, 'stroke');
       p.stroke = { c: vis[0].c, w: sides.map((s) => (s.c ? s.w : 0)), dashed: /dashed|dotted/.test(vis[0].style) };
     }
     for (const s of parseShadows(cs.boxShadow)) {
@@ -211,6 +215,7 @@ export function snapshotPage(opts) {
   // ---- text
   const WS_PRE = /^(pre|pre-wrap|pre-line|break-spaces)$/;
   const segStyle = (pel) => {
+    reg(pel, 'text');
     const cs = getComputedStyle(pel);
     let fill = color(cs.webkitTextFillColor) || color(cs.color);
     let grad = null;
@@ -656,3 +661,57 @@ html:not([data-fc-t]), body:not([data-fc-t]) { background: transparent !importan
 [data-fc-notext] { -webkit-text-fill-color: transparent !important; text-shadow: none !important; }
 [data-fc-notext]::before, [data-fc-notext]::after { -webkit-text-fill-color: revert !important; }
 `;
+
+// After the page switched theme: the new color of every element the snapshot
+// colored, as light → dark pairs per use (fill, stroke, text).
+export const PAIR_JS = `(() => {
+  const cx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const hex = (c) => {
+    if (!c || c === 'transparent') return null;
+    cx.clearRect(0, 0, 1, 1); cx.fillStyle = '#000'; cx.fillStyle = c; cx.fillRect(0, 0, 1, 1);
+    const d = cx.getImageData(0, 0, 1, 1).data;
+    return d[3] < 3 ? null : '#' + [d[0], d[1], d[2]].map((x) => x.toString(16).padStart(2, '0')).join('');
+  };
+  const read = (el) => { const cs = getComputedStyle(el);
+    return { fill: hex(cs.backgroundColor), stroke: hex(cs.borderTopColor) || hex(cs.borderLeftColor), text: hex(cs.webkitTextFillColor) || hex(cs.color) }; };
+  const out = [];
+  for (const [el, kinds] of window.__fcPair) {
+    const now = read(el), was = window.__fcPairLight.get(el);
+    if (!was) continue;
+    for (const k of Object.keys(kinds)) if (was[k] && now[k]) out.push([k, was[k], now[k]]);
+  }
+  return out;
+})()`;
+
+// Remember the light colors (the snapshot's map holds only the uses).
+export const PAIR_LIGHT_JS = PAIR_JS.replace('const out = [];', 'window.__fcPairLight = new Map(); for (const [el] of window.__fcPair) window.__fcPairLight.set(el, read(el)); return true; const out = [];');
+
+// Switch a page to its own dark theme without reloading: the system setting
+// first (prefers-color-scheme, set over CDP by the caller), then a theme
+// toggle button, then the class / attribute most theme systems use. Returns
+// whether the page is dark now.
+export const DARK_THEME_JS = `(async () => {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const cx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const lum = () => {
+    for (const el of [document.body, document.documentElement, document.elementFromPoint(innerWidth / 2, 40)]) {
+      if (!el) continue;
+      cx.clearRect(0, 0, 1, 1); cx.fillStyle = getComputedStyle(el).backgroundColor; cx.fillRect(0, 0, 1, 1);
+      const d = cx.getImageData(0, 0, 1, 1).data;
+      if (d[3] > 200) return (0.2126 * d[0] + 0.7152 * d[1] + 0.0722 * d[2]) / 255;
+    }
+    return 1;
+  };
+  if (lum() < 0.4) return 'system';
+  const toggles = [...document.querySelectorAll('button, [role="button"], [role="switch"], a')].filter((b) =>
+    /theme|dark|light|mode|night/i.test([b.getAttribute('aria-label'), b.title, b.textContent, b.id, typeof b.className === 'string' ? b.className : ''].join(' ')) && b.textContent.length < 40);
+  for (const b of toggles.slice(0, 3)) {
+    for (let i = 0; i < 2; i++) { b.click(); await sleep(500); if (lum() < 0.4) return 'toggle'; }
+  }
+  const html = document.documentElement;
+  html.classList.remove('light'); html.classList.add('dark'); html.dataset.theme = 'dark'; html.style.colorScheme = 'dark';
+  await sleep(400);
+  if (lum() < 0.4) return 'class';
+  html.classList.remove('dark'); delete html.dataset.theme; html.style.colorScheme = '';
+  return null;
+})()`;

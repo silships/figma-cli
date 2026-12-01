@@ -7,7 +7,7 @@ export const ALL = [
   'setup', 'variables', 'daemon', 'tokens', 'gradient', 'create', 'url-tools',
   'config', 'canvas-ops', 'render', 'export-eval', 'analyze', 'a11y',
   'node-ops', 'slots', 'figjam', 'variants', 'misc', 'extract', 'rules',
-  'snapshot', 'spec', 'instantiate', 'library', 'file-nav', 'init', 'motion', 'comments', 'styles', 'call',
+  'snapshot', 'spec', 'instantiate', 'library', 'file-nav', 'init', 'motion', 'comments', 'styles', 'call', 'styleguide',
 ];
 
 /**
@@ -24,6 +24,10 @@ export const ALL = [
  */
 export const COMMAND_MODULES = {
   call: ['call'],
+  styleguide: ['styleguide'],
+  'style-guide': ['styleguide'],
+  'dark-mode': ['styleguide'],
+  dark: ['styleguide'],
   import: ['setup', 'tokens'],
   init: ['setup'],
   setup: ['setup'],

@@ -254,9 +254,38 @@ of 4000 px each (page.jpg, page-2.jpg, ...).
 node src/index.js recreate-url "https://example.com"                 # 1:1, frame named after the page title
 node src/index.js recreate-url "localhost:3000" --name "My Page"
 node src/index.js recreate-url "https://example.com" -w 390 -h 844  # Mobile
+node src/index.js recreate-url "https://example.com" --theme dark   # the site's own dark theme
 node src/index.js read-url "https://example.com" --screenshot page.jpg
 node src/index.js analyze-url "https://example.com" --screenshot
 node src/index.js screenshot-url "https://example.com" --full
+```
+
+## Styleguide and Dark Mode
+
+`styleguide` reads a frame (a recreated website, a screen, a whole design) and
+turns its design language into Figma styles: color variables grouped as bg,
+text, border and accent with a Light and a Dark mode, text styles for the type
+scale and effect styles for the shadows. It binds the frame to them and lays out
+a styleguide page next to it with colors, typography, radii, elevation,
+gradients and the buttons, tags, cards and icons it found.
+
+Dark values come from OKLCH: text flips, accents keep their hue, and surfaces
+keep their elevation (the page becomes the darkest surface, cards stay lighter).
+
+A frame built by `recreate-url` remembers its URL. When the site has its own dark
+theme (system setting, theme toggle or `dark` class), the Dark values come from
+the site and the dark page is a 1:1 rebuild of the site in dark. Translucent
+colors (hairlines, overlays) stay unbound: Figma draws a bound paint at 100 %.
+
+`dark-mode` puts a dark version of a frame next to it: the site in its dark
+theme for pages from `recreate-url`, otherwise the Dark variable mode of a frame
+bound by `styleguide`, otherwise every color mapped.
+
+```bash
+node src/index.js styleguide                       # the selected frame
+node src/index.js styleguide "Landing page" --dark # plus dark copies of page and styleguide
+node src/index.js styleguide "Landing page" --name "Acme" --no-bind
+node src/index.js dark-mode "Landing page"
 ```
 
 ## Images

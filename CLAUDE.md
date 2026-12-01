@@ -29,6 +29,9 @@ CLI that controls Figma Desktop directly. No API key needed.
 | "find nodes named X" | `figma-cli find "X"` |
 | "what's on canvas" | `figma-cli canvas info` |
 | "rebuild / recreate this website in Figma" (any URL, localhost too) | `figma-cli recreate-url "<url>"` (1:1 from the live DOM, never rebuild it with render) |
+| "make a styleguide from this page / frame" | `figma-cli styleguide "<frame>"` (color variables Light + Dark, text + shadow styles, components, laid out next to it; `--dark` adds dark copies) |
+| "show it in dark mode" / "dark version of X" | `figma-cli dark-mode "<frame>"` (pages from recreate-url: rebuilt in the site's own dark theme; other frames: Dark variable mode or mapped colors) |
+| "rebuild this website in dark" | `figma-cli recreate-url "<url>" --theme dark` (system setting, theme toggle or dark class of the site) |
 | "design something based on this site" | `figma-cli read-url "<url>" --screenshot page.jpg` (outline + every screenshot), then `render` |
 | "export as PNG/SVG" | `figma-cli export png` |
 | "extract gradient from image" / "rebuild this gradient" | `figma-cli gradient extract <image>` |

@@ -7,7 +7,7 @@
 //   5. BUILDER_JS creates the nodes inside Figma
 //
 // Pure helpers are exported for the unit tests.
-import { SNAPSHOT_JS, PREPARE_JS, ISOLATE_CSS } from './dom-snapshot.js';
+import { SNAPSHOT_JS, PREPARE_JS, ISOLATE_CSS, PAIR_JS, PAIR_LIGHT_JS, DARK_THEME_JS } from './dom-snapshot.js';
 
 const MAX_IMG = 4096; // Figma downsizes images above this on either side
 
@@ -130,20 +130,35 @@ function effectsOf(list) {
 }
 
 // Convert paints, fonts and images in place. images: raster id → [{x,y,w,h,data,mime}]
-export function finalizeTree(node, images, fontFor) {
+const outsideOf = (n, p) => p.x < n.x - 4 || p.y < n.y - 4 || p.x + p.w > n.x + n.w + 4 || p.y + p.h > n.y + n.h + 4;
+
+export function finalizeTree(node, images, fontFor, isRoot = true) {
   if (node.k === 'frame') {
     node.fills = (node.fills || []).map((f) => (f.type === 'solid' ? solid(f.c) : linearGradientPaint(f, node.w, node.h)));
     if (node.stroke) node.stroke = { paint: solid(node.stroke.c), w: node.stroke.w, dashed: node.stroke.dashed, align: node.stroke.align || 'INSIDE' };
     node.effects = effectsOf(node.effects);
-    const out = [];
+    // A captured background that reaches past its box (a glow from ::before
+    // with a negative inset) paints behind the neighbouring sections on the
+    // page. Inside its own frame it would cover them, so it moves one level
+    // up, behind the siblings.
+    const out = [], lift = [], lifted = [];
     for (const c of node.children) {
       if (c.k === 'raster') {
         const parts = images[c.id];
         if (!parts || !parts.length) continue;
-        parts.forEach((p, i) => out.push({ k: 'img', name: c.name + (parts.length > 1 ? ` ${i + 1}` : ''), x: p.x, y: p.y, w: p.w, h: p.h, data: p.data, opacity: c.opacity }));
-      } else { finalizeTree(c, images, fontFor); out.push(c); }
+        parts.forEach((p, i) => {
+          const img = { k: 'img', name: c.name + (parts.length > 1 ? ` ${i + 1}` : ''), x: p.x, y: p.y, w: p.w, h: p.h, data: p.data, opacity: c.opacity };
+          (outsideOf(node, img) && !isRoot && !node.clip ? lift : out).push(img);
+        });
+      } else {
+        finalizeTree(c, images, fontFor, false);
+        // still reaching past this frame too: keep moving up
+        if (c.lift) { for (const img of c.lift) (!isRoot && !node.clip && outsideOf(node, img) ? lift : lifted).push(img); delete c.lift; }
+        out.push(c);
+      }
     }
-    node.children = out;
+    node.children = [...lifted, ...out];
+    if (lift.length) node.lift = lift;
   } else if (node.k === 'text') {
     node.chars = node.segs.map((s) => s.t).join('');
     let at = 0;
@@ -238,9 +253,37 @@ async function captureJob(page, job) {
 
 // ---------- the whole pipeline on the Chrome side ----------
 
-export async function snapshotUrl(page, { maxNodes, onProgress = () => {} } = {}) {
+const SETTLE_JS = `(async () => { await new Promise((r) => setTimeout(r, 500));
+  for (const a of document.getAnimations()) { try { a.finish(); } catch { try { a.pause(); a.currentTime = 0; } catch {} } }
+  await new Promise((r) => setTimeout(r, 200)); return true; })()`;
+
+// Put the page into its own dark theme. Returns how ('system', 'toggle',
+// 'class') or null when the site has none.
+export async function switchToDark(page) {
+  await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+  const how = await page.eval(DARK_THEME_JS);
+  if (how) await page.eval(SETTLE_JS);
+  return how;
+}
+
+// light → dark color pairs of a page's own dark theme, per use
+export async function themePairs(page) {
+  await page.eval(PREPARE_JS);
+  await page.eval(SNAPSHOT_JS({}));
+  await page.eval(PAIR_LIGHT_JS);
+  const how = await switchToDark(page);
+  if (!how) return { how: null, pairs: [] };
+  return { how, pairs: await page.eval(PAIR_JS) };
+}
+
+export async function snapshotUrl(page, { maxNodes, theme, onProgress = () => {} } = {}) {
   onProgress('Loading every section of the page');
   await page.eval(PREPARE_JS);
+  let themeApplied = null;
+  if (theme === 'dark') {
+    onProgress('Switching the page to its dark theme');
+    themeApplied = await switchToDark(page);
+  }
   onProgress('Reading boxes, text and icons');
   const snap = await page.eval(SNAPSHOT_JS({ maxNodes }));
   await page.send('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0, b: 0, a: 0 } });
@@ -251,7 +294,7 @@ export async function snapshotUrl(page, { maxNodes, onProgress = () => {} } = {}
     if (++done % 10 === 1) onProgress(`Capturing images ${done}/${snap.rasters.length}`);
     try { images[job.id] = await captureJob(page, job); } catch { images[job.id] = []; }
   }
-  return { snap, images };
+  return { snap, images, themeApplied };
 }
 
 // ---------- the Figma side ----------
@@ -352,8 +395,9 @@ if (!host) {
   // the page frame: right of everything on the canvas
   let x = 0;
   for (const c of figma.currentPage.children) x = Math.max(x, c.x + c.width + 100);
+  const at = DATA.place || { x, y: 0 };
   host = figma.currentPage;
-  for (const n of DATA.nodes) { const f = await make(n, host, -x, 0); if (f) made.push(f.id); }
+  for (const n of DATA.nodes) { const f = await make(n, host, -at.x, -at.y); if (f) { made.push(f.id); if (DATA.source) f.setSharedPluginData('figma_cli', 'source', JSON.stringify(DATA.source)); } }
   if (made[0]) { const f = await figma.getNodeByIdAsync(made[0]); figma.viewport.scrollAndZoomIntoView([f]); }
 } else {
   for (const n of DATA.nodes) { const f = await make(n, host, DATA.px, DATA.py); if (f) made.push(f.id); }

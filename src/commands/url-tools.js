@@ -16,8 +16,7 @@ import {
 import { removeBackground } from '../lib/remove-bg.js';
 import { withHeadlessPage, OUTLINE_JS } from '../lib/headless-page.js';
 import { PREPARE_JS } from '../lib/dom-snapshot.js';
-import { snapshotUrl, finalizeTree, planBatches, builderCode, resolveFont, cssFamilies, familyCandidates, countNodes } from '../lib/web-to-figma.js';
-import { classifyDaemonError } from '../lib/timeouts.js';
+import { recreatePage, normalizeUrl } from '../lib/recreate.js';
 
 // ============ SCREENSHOT URL ============
 
@@ -250,17 +249,6 @@ program
 // and complex backgrounds) and builds the same tree in Figma with absolute
 // positions. No LLM in between, so nothing is paraphrased or left out.
 
-async function evalBig(code) {
-  try {
-    return await daemonExec('eval', { code, timeoutMs: 170000 }, 180000);
-  } catch (e) {
-    if (classifyDaemonError(e) !== 'connection') throw e;
-    return await fastEval(code);
-  }
-}
-
-function walkTree(node, fn) { fn(node); for (const c of node.children || []) walkTree(c, fn); }
-
 program
   .command('recreate-url <url>')
   .alias('recreate')
@@ -268,81 +256,27 @@ program
   .option('-w, --width <n>', 'Viewport width', '1440')
   .option('-h, --height <n>', 'Viewport height (for 100vh sections)', '900')
   .option('--name <name>', 'Frame name (default: the page title)')
+  .option('--theme <theme>', 'dark: rebuild the page in its own dark theme (system setting, theme toggle or dark class)')
   .option('--max-nodes <n>', 'Stop after this many DOM elements', '15000')
   .action(async (url, options) => {
-    if (!/^[a-z]+:\/\//i.test(url)) url = (/^(localhost|127\.|\d+\.\d+\.\d+\.\d+)/.test(url) ? 'http://' : 'https://') + url;
+    url = normalizeUrl(url);
     await checkConnection();
     const spinner = ora('Opening ' + url + ' in a hidden Chrome...').start();
     const t0 = Date.now();
     try {
-      const { snap, images } = await withHeadlessPage(url, { width: +options.width, height: +options.height, settleMs: 2500, bypassCSP: true },
-        (page) => snapshotUrl(page, { maxNodes: +options.maxNodes, onProgress: (m) => { spinner.text = m + '...'; } }));
-      const root = snap.root;
-      if (options.name) root.name = options.name;
-
-      // fonts: ask Figma which of the page's families it has
-      spinner.text = 'Matching fonts...';
-      const wanted = new Set(['inter', 'sf pro', 'sf pro text', 'segoe ui', 'roboto']);
-      walkTree(root, (n) => { if (n.k === 'text') for (const s of n.segs) for (const f of cssFamilies(s.st.fam)) for (const c of familyCandidates(f)) wanted.add(c.toLowerCase()); });
-      const available = await evalBig(`const want = new Set(${JSON.stringify([...wanted])});
-const out = {};
-for (const f of await figma.listAvailableFontsAsync()) {
-  const k = f.fontName.family.toLowerCase();
-  if (!want.has(k)) continue;
-  (out[k] ||= { family: f.fontName.family, styles: [] }).styles.push(f.fontName.style);
-}
-return out;`) || {};
-      const cache = new Map(), substituted = new Set();
-      const fontFor = (st) => {
-        const key = st.fam + '|' + st.wt + '|' + st.it;
-        if (!cache.has(key)) {
-          const f = resolveFont(st.fam, st.wt, st.it, available);
-          if (f.substituted) substituted.add(f.substituted);
-          cache.set(key, f);
-        }
-        return cache.get(key);
-      };
-      finalizeTree(root, images, fontFor);
-
-      const fontsOf = (nodes) => {
-        const set = new Map();
-        for (const n of nodes) walkTree(n, (x) => { if (x.k === 'text') for (const r of x.ranges) set.set(r.font.family + '|' + r.font.style, r.font); });
-        return [...set.values()];
-      };
-
-      // build: the page frame first, then its children in batches
-      spinner.text = 'Building in Figma...';
-      const errors = [];
-      let errorCount = 0, built = 0;
-      const total = countNodes(root);
-      const run = async (data) => {
-        const res = await evalBig(builderCode(data));
-        if (res && res.errors) { errors.push(...res.errors); errorCount += res.errorCount || 0; }
-        return res || { made: [] };
-      };
-      const sendChildren = async (parentId, frame) => {
-        for (const b of planBatches(frame.children)) {
-          const res = await run({ parentId, px: frame.x, py: frame.y, fonts: fontsOf(b.nodes), nodes: b.nodes });
-          for (const n of b.nodes) walkTree(n, () => built++);
-          spinner.text = `Building in Figma... ${Math.min(built, total)}/${total} layers`;
-          if (b.shellOf && res.made[0]) await sendChildren(res.made[0], b.shellOf);
-        }
-      };
-      const top = await run({ parentId: null, fonts: [], nodes: [{ ...root, children: [] }] });
-      const rootId = top.made[0];
-      if (!rootId) throw new Error('Figma did not create the page frame' + (errors[0] ? ': ' + errors[0] : ''));
-      await sendChildren(rootId, root);
-
-      const s = snap.stats;
+      const r = await recreatePage(url, { width: +options.width, height: +options.height, name: options.name, maxNodes: +options.maxNodes,
+        theme: options.theme, onProgress: (m) => { spinner.text = m + '...'; } });
+      const s = r.stats;
       spinner.succeed(`Recreated ${url} in ${Math.round((Date.now() - t0) / 1000)}s`);
-      console.log(chalk.gray(`  Frame "${root.name}" ${Math.round(root.w)}x${Math.round(root.h)} (id ${rootId})`));
+      console.log(chalk.gray(`  Frame "${r.root.name}" ${Math.round(r.root.w)}x${Math.round(r.root.h)} (id ${r.rootId})`));
       console.log(chalk.gray(`  ${s.frames} boxes, ${s.texts} text layers, ${s.svgs} icons, ${s.rasters} images`));
-      if (substituted.size) console.log(chalk.yellow(`  Fonts not in Figma, set in Inter: ${[...substituted].join(', ')}`));
+      if (options.theme === 'dark') console.log(r.themeApplied ? chalk.gray(`  Dark theme of the site (switched by ${r.themeApplied})`) : chalk.yellow('  The site has no dark theme: rebuilt in light. Use figma-cli dark-mode for a computed dark version'));
+      if (r.substituted.length) console.log(chalk.yellow(`  Fonts not in Figma, set in Inter: ${r.substituted.join(', ')}`));
       if (s.skippedFixed) console.log(chalk.gray(`  Left out ${s.skippedFixed} floating element(s) (chat widgets, cookie bars)`));
       if (s.truncated) console.log(chalk.yellow(`  Stopped after ${options.maxNodes} elements. Raise it with --max-nodes`));
-      if (errorCount) {
-        console.log(chalk.yellow(`  ${errorCount} layer(s) could not be created:`));
-        for (const e of errors.slice(0, 5)) console.log(chalk.gray('    ' + e));
+      if (r.errorCount) {
+        console.log(chalk.yellow(`  ${r.errorCount} layer(s) could not be created:`));
+        for (const e of r.errors.slice(0, 5)) console.log(chalk.gray('    ' + e));
       }
       process.exit(0);
     } catch (e) {

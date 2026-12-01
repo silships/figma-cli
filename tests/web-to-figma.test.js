@@ -151,3 +151,27 @@ describe('balanced headlines', { skip: !hasChrome && 'no Chrome' }, () => {
     assert.strictEqual(chars.replace(/\u2028/g, ' '), 'Build faster with the tools your whole team already knows');
   });
 });
+
+describe('backgrounds that reach past their box', () => {
+  it('move behind the sibling sections', () => {
+    const tree = { k: 'frame', x: 0, y: 0, w: 100, h: 300, children: [
+      { k: 'frame', name: 'about', x: 0, y: 0, w: 100, h: 100, children: [] },
+      { k: 'frame', name: 'awards', x: 0, y: 100, w: 100, h: 100, children: [{ k: 'raster', id: 0, name: 'Background' }] },
+    ] };
+    finalizeTree(tree, { 0: [{ x: 0, y: 40, w: 100, h: 180, data: 'AA' }] }, () => ({ family: 'Inter', style: 'Regular' }));
+    assert.deepStrictEqual(tree.children.map((c) => c.name), ['Background', 'about', 'awards']);
+  });
+});
+
+describe('backgrounds that reach past several boxes', () => {
+  it('move up until they fit', () => {
+    const tree = { k: 'frame', x: 0, y: 0, w: 100, h: 400, children: [
+      { k: 'frame', name: 'intro', x: 0, y: 0, w: 100, h: 100, children: [] },
+      { k: 'frame', name: 'section', x: 0, y: 100, w: 100, h: 200, children: [
+        { k: 'frame', name: 'card', x: 0, y: 150, w: 50, h: 50, children: [{ k: 'raster', id: 0, name: 'Glow' }] },
+      ] },
+    ] };
+    finalizeTree(tree, { 0: [{ x: 0, y: 40, w: 100, h: 200, data: 'AA' }] }, () => ({ family: 'Inter', style: 'Regular' }));
+    assert.deepStrictEqual(tree.children.map((c) => c.name), ['Glow', 'intro', 'section']);
+  });
+});
