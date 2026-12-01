@@ -143,3 +143,12 @@ it('parseNewFile accepts spoken tails like "and open it"', () => {
   assert.equal(parseNewFile('Create a new file for the onboarding flow'), null);
   assert.equal(parseNewFile('Create a new file structure'), null);
 });
+
+it('parseNewFile accepts "in Figma" and "call it <name>"', () => {
+  assert.deepEqual(parseNewFile('Create a new file in Figma, call it AI hackathon'), { name: 'AI hackathon' });
+  assert.deepEqual(parseNewFile('Create a new file in Figma called AI hackathon and then open it.'), { name: 'AI hackathon' });
+  assert.deepEqual(parseNewFile('Make a new Figma file and name it Pricing'), { name: 'Pricing' });
+  assert.deepEqual(parseNewFile('Create a new file, call it Moodboard, and open it'), { name: 'Moodboard' });
+  assert.deepEqual(parseNewFile('Erstelle eine neue Datei in Figma und nenn sie Pricing'), { name: 'Pricing' });
+  assert.equal(parseNewFile('Create a new file in Figma for the onboarding flow'), null);
+});

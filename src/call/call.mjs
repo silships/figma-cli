@@ -331,16 +331,25 @@ async function bindTo(key) {
   }
 }
 
+// A follow-up like "and then open it" comes back from the classifier as the
+// whole request again. The file is already open, so do not make a second one.
+let lastCreated = { name: null, at: 0 };
+
 async function tryNewFile(text) {
   const nf = parseNewFile(text);
   if (!nf) return false;
   const label = nf.name ? `"${nf.name}"` : 'an untitled file';
+  if (nf.name && lastCreated.name === nf.name.toLowerCase() && Date.now() - lastCreated.at < 120000) {
+    console.log(`${ts()} ${gray(text)} ${cyan(`→ ${label} is already created and open`)}`);
+    return true;
+  }
   if (DRY) { console.log(`${ts()} ${gray(text)} ${cyan(`→ would create ${label}`)}`); return true; }
   await idle();
   console.log(`${ts()} ${gray(text)} ${cyan(`→ creating ${label}…`)}`);
   const r = await runCli(nf.name ? ['new', nf.name] : ['new']);
   if (!r.ok) { console.log(`${ts()} ${red('✗ ' + r.error)}`); return true; }
   console.log(`${ts()} ${green('✓')} created "${r.name}" in your drafts`);
+  lastCreated = { name: (nf.name || r.name || '').toLowerCase(), at: Date.now() };
   await bindTo(r.key);
   return true;
 }
@@ -689,6 +698,10 @@ async function onUtterance(text, meta = '') {
       recent.push(text);
       if (recent.length > 6) recent.shift();
       if (verdict.action === 'DESIGN' && verdict.command) {
+        // The classifier joins split sentences ("Create a new file …" + "and
+        // then open it"). File requests never go to the agent: it cannot do them.
+        if (await tryNewFile(verdict.command)) return;
+        if (await tryOpenFile(verdict.command)) return;
         console.log(`${ts()} ${gray(text)} ${cyan('→ design')}`);
         return enqueue(verdict.command, verdict.level);
       }
