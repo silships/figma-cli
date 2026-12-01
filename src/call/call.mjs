@@ -28,7 +28,7 @@ import { randomUUID } from 'node:crypto';
 import { tmpdir, homedir } from 'node:os';
 import { realpathSync, readFileSync } from 'node:fs';
 import { VOICE_PY, voiceEnv } from './setup.js';
-import { WAKE, UNDO, isWipeAll, langOf, isClearCommand, isGarbage, maybeDesign as maybeDesignIn, looksSimple, looksBig, matchFileTab, parseNewFile, parseOpenFile } from './lib.mjs';
+import { WAKE, UNDO, isWipeAll, langOf, isClearCommand, isGarbage, maybeDesign as maybeDesignIn, looksSimple, looksBig, matchFileTab, parseNewFile, parseOpenFile, parseRenameFile } from './lib.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(__dirname, '../..');
@@ -354,6 +354,22 @@ async function tryNewFile(text) {
   return true;
 }
 
+async function tryRenameFile(text) {
+  const rf = parseRenameFile(text);
+  if (!rf) return false;
+  if (DRY) { console.log(`${ts()} ${gray(text)} ${cyan(`→ would rename the file to "${rf.name}"`)}`); return true; }
+  const key = FIXED_FILE ? process.env.FIGMA_FILE : currentKey;
+  if (!key) { console.log(`${ts()} ${gray(text)} ${red('✗ no Figma file is open')}`); return true; }
+  await idle();
+  console.log(`${ts()} ${gray(text)} ${cyan(`→ renaming the file to "${rf.name}"…`)}`);
+  const r = await runCli(['rename-file', rf.name, '--key', key]);
+  if (!r.ok) { console.log(`${ts()} ${red('✗ ' + r.error)}`); return true; }
+  console.log(`${ts()} ${green('✓')} renamed to "${r.name}"`);
+  // The tab reloaded: make sure the daemon talks to the fresh page.
+  await bindTo(r.key);
+  return true;
+}
+
 async function tryOpenFile(text) {
   const of = parseOpenFile(text);
   if (!of) return false;
@@ -408,7 +424,7 @@ const DESIGN_RULES = `# Call mode
 You are in CALL MODE: the user is talking in a video call and you design in Figma for them.
 You CAN edit the open Figma file: run the \`figma-cli\` command with the Bash tool. It is installed and already connected. There is no MCP server and you need none.
 Everything you need is in this file. Do not run ls, do not read other files, do not explore. Go straight to the figma-cli command. FIGMA_FILE is already set in the env, so every command hits the right file.
-Work ONLY in that file. Never set or change FIGMA_FILE, never pick another file, never script the browser or Chrome yourself. Call mode switches files for the user. If the user asks to create or open a file, answer only: Say "Figma, create a new file called <name>" or "Figma, open the file <name>". For anything else outside this file or the canvas, say in one sentence that you cannot do it.
+Work ONLY in that file. Never set or change FIGMA_FILE, never pick another file, never script the browser or Chrome yourself. Call mode switches files for the user. If the user asks to create or open a file, answer only: Say "Figma, create a new file called <name>", "Figma, open the file <name>" or "Figma, rename the file to <name>". For anything else outside this file or the canvas, say in one sentence that you cannot do it.
 Be fast: as few tool calls as possible (ideally one read, one write), no explanations, no questions.
 Every message starts with a short overview of the canvas (top-level nodes with id, size and position, and the selection). Use it instead of reading the canvas again. "it", "that" and "them" usually mean the selection or the last thing you made.
 Every eval ends with a return of what it changed (e.g. return {changed: 3, names: [...]}), so its output proves the change. Never tell the user that something is unconfirmed: check the returned value instead.
@@ -660,6 +676,7 @@ let armedUntil = 0;
 async function onUtterance(text, meta = '') {
   if (isGarbage(text)) return;
   if (await tryNewFile(text)) return;
+  if (await tryRenameFile(text)) return;
   if (await trySwitchFile(text)) return;
   if (await tryOpenFile(text)) return;
   // Undo waits in the queue: it must hit what the user saw last, not a job still running.
@@ -701,6 +718,7 @@ async function onUtterance(text, meta = '') {
         // The classifier joins split sentences ("Create a new file …" + "and
         // then open it"). File requests never go to the agent: it cannot do them.
         if (await tryNewFile(verdict.command)) return;
+        if (await tryRenameFile(verdict.command)) return;
         if (await tryOpenFile(verdict.command)) return;
         console.log(`${ts()} ${gray(text)} ${cyan('→ design')}`);
         return enqueue(verdict.command, verdict.level);

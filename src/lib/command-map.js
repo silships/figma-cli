@@ -115,6 +115,7 @@ export const COMMAND_MODULES = {
   library: ['library'],
   open: ['file-nav'],
   new: ['file-nav'],
+  'rename-file': ['file-nav'],
   'init-agent': ['init'],
   motion: ['motion'],
   comments: ['comments'],

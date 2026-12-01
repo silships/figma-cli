@@ -98,7 +98,7 @@ describe('call mode: file names with numbers', () => {
   it('no switch without a file name', () => assert.strictEqual(matchFileTab('I opened a file yesterday that was really slow.', pages), null));
 });
 
-import { parseNewFile, parseOpenFile } from '../src/call/lib.mjs';
+import { parseNewFile, parseOpenFile, parseRenameFile } from '../src/call/lib.mjs';
 describe('call mode: create a new file', () => {
   const cases = [
     ['Create a new file', ''],
@@ -151,4 +151,20 @@ it('parseNewFile accepts "in Figma" and "call it <name>"', () => {
   assert.deepEqual(parseNewFile('Create a new file, call it Moodboard, and open it'), { name: 'Moodboard' });
   assert.deepEqual(parseNewFile('Erstelle eine neue Datei in Figma und nenn sie Pricing'), { name: 'Pricing' });
   assert.equal(parseNewFile('Create a new file in Figma for the onboarding flow'), null);
+});
+
+it('parseRenameFile renames the file, not a layer', () => {
+  assert.deepEqual(parseRenameFile('Rename the file to AI hackathon'), { name: 'AI hackathon' });
+  assert.deepEqual(parseRenameFile('Rename the file to AI hackathon (286 ms)'.replace(/ \(.*\)$/, '')), { name: 'AI hackathon' });
+  assert.deepEqual(parseRenameFile('Figma, rename this file to "Pricing v2"'), { name: 'Pricing v2' });
+  assert.deepEqual(parseRenameFile('Can you rename the file AI hackathon?'), { name: 'AI hackathon' });
+  assert.deepEqual(parseRenameFile('Change the file name to Moodboard please'), { name: 'Moodboard' });
+  assert.deepEqual(parseRenameFile('Call the file AI hackathon'), { name: 'AI hackathon' });
+  assert.deepEqual(parseRenameFile('Name the file Onboarding'), { name: 'Onboarding' });
+  assert.deepEqual(parseRenameFile('Benenne die Datei um in Pricing'), { name: 'Pricing' });
+  assert.deepEqual(parseRenameFile('Nenn die Datei Pricing'), { name: 'Pricing' });
+  assert.equal(parseRenameFile('Rename the button to Save'), null);
+  assert.equal(parseRenameFile('Rename the frame to Header'), null);
+  assert.equal(parseRenameFile('We should rename the file later'), null);
+  assert.equal(parseRenameFile('Rename the file'), null);
 });

@@ -67,6 +67,23 @@ async function figmaTab(pages) {
 
 const parse = (v) => { try { return JSON.parse(v); } catch { return null; } };
 
+// Rename on the server, then reload the tab: the open editor never picks up
+// a server-side rename and keeps showing the old name (tab title, file menu,
+// figma.root.name). Returns 'ok' or the error.
+async function renameAndReload(tab, key, name) {
+  const r = await evalInTab(tab.webSocketDebuggerUrl, renameFileCode(key, name), 10000, { awaitPromise: true });
+  if (r !== 'ok') return r || 'no answer';
+  await evalInTab(tab.webSocketDebuggerUrl, 'location.reload()');
+  await sleep(500);
+  const title = name + ' – Figma';
+  const loaded = await waitTab(tab.id, async (p) => {
+    if (p.title !== title) return false;
+    const st = await evalInTab(p.webSocketDebuggerUrl, TAB_STATE_JS);
+    return typeof st === 'string' && st.startsWith('loaded:');
+  }, 40000);
+  return loaded ? 'ok' : 'renamed, but the tab did not reload';
+}
+
 program
   .command('open <name>')
   .description('Open a Figma file by name (recent files and Figma\'s file search) in the debug browser')
@@ -113,17 +130,39 @@ program
     const key = keyOf(tab.url);
     let finalName = 'Untitled';
     if (name && name.trim()) {
-      const r = await evalInTab(tab.webSocketDebuggerUrl, renameFileCode(key, name.trim()), 10000, { awaitPromise: true });
-      if (r === 'ok') {
-        finalName = name.trim();
-        // Figma updates the tab title only later; set it now so tab-name
-        // matching (FIGMA_FILE, call mode) finds the file right away.
-        await evalInTab(tab.webSocketDebuggerUrl, `document.title = ${JSON.stringify(finalName + ' – Figma')}`);
-      }
-      else console.error(chalk.yellow(`⚠ created, but the rename failed (${r || 'no answer'})`));
+      const r = await renameAndReload(tab, key, name.trim());
+      if (r === 'ok') finalName = name.trim();
+      else console.error(chalk.yellow(`⚠ created, but the rename failed (${r})`));
     }
     await cdp(`/json/activate/${tab.id}`).catch(() => {});
     if (options.json) console.log(JSON.stringify({ ok: true, key, name: finalName, url: `https://www.figma.com/design/${key}` }));
     else console.log(chalk.green(`✓ created "${finalName}" (${key}) in your drafts`));
+    process.exit(0);
+  });
+
+program
+  .command('rename-file <name>')
+  .description('Rename an open Figma file (Browser Mode). Default: the file pinned with FIGMA_FILE, else the only open one')
+  .option('--key <key>', 'file key of the open file to rename')
+  .option('--json', 'print the result as JSON')
+  .action(async (name, options) => {
+    const pages = (await browserTabs()).filter((p) => keyOf(p.url));
+    const pin = options.key || process.env.FIGMA_FILE || '';
+    let hits = pin
+      ? pages.filter((p) => keyOf(p.url) === pin || p.title.toLowerCase().includes(pin.toLowerCase()))
+      : pages;
+    const exact = hits.filter((p) => keyOf(p.url) === pin);
+    if (exact.length) hits = exact.slice(0, 1);
+    if (!hits.length) fail(pin ? `No open file matches "${pin}".` : 'No Figma file is open in the browser.');
+    if (hits.length > 1) fail('Several files are open. Pin one: FIGMA_FILE="<name>" figma-cli rename-file "' + name + '"');
+    const tab = hits[0];
+    const key = keyOf(tab.url);
+    const r = await renameAndReload(tab, key, name.trim());
+    if (r !== 'ok') {
+      if (options.json) { console.log(JSON.stringify({ ok: false, error: r })); process.exit(1); }
+      fail(r);
+    }
+    if (options.json) console.log(JSON.stringify({ ok: true, key, name: name.trim() }));
+    else console.log(chalk.green(`✓ renamed to "${name.trim()}" (${key})`));
     process.exit(0);
   });

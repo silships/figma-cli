@@ -170,3 +170,22 @@ export function parseOpenFile(text) {
   if (!name || name.split(/\s+/).length > 6) return null;
   return { name };
 }
+
+// ─── Rename the open file: "rename the file to X" ───
+// Needs the word file/Datei: "rename the button to Save" is a layer and goes
+// to the agent.
+const RENAME_TAIL = /[\s,]*(?:for me|please|bitte|right now|now|jetzt)[\s.,!?]*$/iu;
+export function parseRenameFile(text) {
+  const { body } = commandBody(text);
+  const b = body.replace(/^(?:can|could|would) you\s+(?:please\s+)?/iu, '');
+  const m = b.match(/^(?:rename|call|name|retitle)\s+(?:the|this|our|my)\s+(?:figma\s+|design\s+)?file\s+(?:to\s+|as\s+|into\s+)?(.+)$/iu)
+    || b.match(/^(?:change|set)\s+(?:the|this)\s+file(?:'s)?\s*name\s+to\s+(.+)$/iu)
+    || b.match(/^(?:benenn\p{L}*|nenn\p{L}*)\s+(?:die|diese)\s+datei\s+(?:um\s+)?(?:in\s+|zu\s+)?(.+)$/iu);
+  if (!m) return null;
+  let rest = m[1];
+  let prev;
+  do { prev = rest; rest = rest.replace(RENAME_TAIL, '').trim(); } while (rest !== prev);
+  const name = unquote(rest.replace(/[\s.!?]+$/u, ''));
+  if (!name || name.split(/\s+/).length > 6) return null;
+  return { name };
+}
