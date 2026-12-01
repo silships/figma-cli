@@ -238,9 +238,23 @@ node src/index.js raw export "1:234" --scale 2
 
 ## Website Recreation
 
+`recreate-url` rebuilds a page 1:1. It reads the rendered DOM in a hidden Chrome
+(no Playwright, works for localhost too) and creates every box with its fill,
+border, radius and shadow, every text run with its font, size, weight, color and
+line height, inline SVGs as vectors, and linear gradients natively. Photos,
+video, canvas/WebGL, multi-layer backgrounds, pseudo-elements and rotated boxes
+come in as image layers. Fonts Figma does not have are set in Inter and listed.
+Floating widgets (chat, cookie bars) are left out.
+
+`read-url` is for an agent that builds something NEW based on a page: an outline
+of every section (copy, fonts, colors, cards) plus the whole page as screenshots
+of 4000 px each (page.jpg, page-2.jpg, ...).
+
 ```bash
-node src/index.js recreate-url "https://example.com" --name "My Page"
-node src/index.js recreate-url "https://example.com" -w 375 -h 812  # Mobile
+node src/index.js recreate-url "https://example.com"                 # 1:1, frame named after the page title
+node src/index.js recreate-url "localhost:3000" --name "My Page"
+node src/index.js recreate-url "https://example.com" -w 390 -h 844  # Mobile
+node src/index.js read-url "https://example.com" --screenshot page.jpg
 node src/index.js analyze-url "https://example.com" --screenshot
 node src/index.js screenshot-url "https://example.com" --full
 ```

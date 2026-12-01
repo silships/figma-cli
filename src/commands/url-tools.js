@@ -8,12 +8,16 @@ import { tmpdir } from 'os';
 import {
   program,
   checkConnection,
+  daemonExec,
   fastEval,
   figmaUse,
   loadConfig
 } from '../lib/cli-core.js';
 import { removeBackground } from '../lib/remove-bg.js';
 import { withHeadlessPage, OUTLINE_JS } from '../lib/headless-page.js';
+import { PREPARE_JS } from '../lib/dom-snapshot.js';
+import { snapshotUrl, finalizeTree, planBatches, builderCode, resolveFont, cssFamilies, familyCandidates, countNodes } from '../lib/web-to-figma.js';
+import { classifyDaemonError } from '../lib/timeouts.js';
 
 // ============ SCREENSHOT URL ============
 
@@ -213,14 +217,26 @@ program
     if (!/^[a-z]+:\/\//i.test(url)) url = (/^(localhost|127\.|\d+\.\d+\.\d+\.\d+)/.test(url) ? 'http://' : 'https://') + url;
     try {
       const out = await withHeadlessPage(url, { width: +options.width, height: 900, settleMs: 2000 }, async (page) => {
+        await page.eval(PREPARE_JS); // lazy images, scroll reveals
         const outline = await page.eval(OUTLINE_JS);
-        let shot = null;
-        if (options.screenshot) { writeFileSync(options.screenshot, await page.screenshot()); shot = options.screenshot; }
-        return { outline, shot };
+        const shots = [];
+        if (options.screenshot) {
+          // page.jpg, page-2.jpg, ... 4000 px each, the whole page
+          const pieces = await page.screenshots({ pieceHeight: 4000 });
+          pieces.forEach((buf, i) => {
+            const file = i === 0 ? options.screenshot : options.screenshot.replace(/(\.\w+)?$/, (ext) => '-' + (i + 1) + (ext || '.jpg'));
+            writeFileSync(file, buf);
+            shots.push(file);
+          });
+        }
+        return { outline, shots };
       });
       console.log('URL: ' + url);
       console.log(out.outline);
-      if (out.shot) console.log('\nScreenshot: ' + out.shot + ' (' + options.width + ' wide, read it to see the design)');
+      if (out.shots.length) {
+        console.log('\nScreenshots (' + options.width + ' wide, top to bottom, read every one to see the whole design):');
+        out.shots.forEach((f, i) => console.log('  ' + (i + 1) + '. ' + f + ' (y ' + i * 4000 + ' to ' + (i + 1) * 4000 + ')'));
+      }
       process.exit(0);
     } catch (e) {
       console.error(chalk.red('✗ ' + e.message));
@@ -228,330 +244,111 @@ program
     }
   });
 
-// ============ RECREATE URL (hidden Chrome + Figma) ============
+// ============ RECREATE URL (hidden Chrome + Figma, 1:1) ============
+//
+// Reads the rendered DOM (boxes, text runs, SVGs, captured pixels for photos
+// and complex backgrounds) and builds the same tree in Figma with absolute
+// positions. No LLM in between, so nothing is paraphrased or left out.
+
+async function evalBig(code) {
+  try {
+    return await daemonExec('eval', { code, timeoutMs: 170000 }, 180000);
+  } catch (e) {
+    if (classifyDaemonError(e) !== 'connection') throw e;
+    return await fastEval(code);
+  }
+}
+
+function walkTree(node, fn) { fn(node); for (const c of node.children || []) walkTree(c, fn); }
 
 program
   .command('recreate-url <url>')
   .alias('recreate')
-  .description('Analyze a webpage and recreate it in Figma (desktop 1440px)')
+  .description('Rebuild a web page 1:1 in Figma: real boxes, text styles, icons, images and backgrounds')
   .option('-w, --width <n>', 'Viewport width', '1440')
-  .option('-h, --height <n>', 'Viewport height', '900')
-  .option('--name <name>', 'Frame name', 'Recreated Page')
+  .option('-h, --height <n>', 'Viewport height (for 100vh sections)', '900')
+  .option('--name <name>', 'Frame name (default: the page title)')
+  .option('--max-nodes <n>', 'Stop after this many DOM elements', '15000')
   .action(async (url, options) => {
+    if (!/^[a-z]+:\/\//i.test(url)) url = (/^(localhost|127\.|\d+\.\d+\.\d+\.\d+)/.test(url) ? 'http://' : 'https://') + url;
     await checkConnection();
-
-    const spinner = ora('Analyzing ' + url + '...').start();
-
+    const spinner = ora('Opening ' + url + ' in a hidden Chrome...').start();
+    const t0 = Date.now();
     try {
-      // Step 1: Read the page in a hidden Chrome (no Playwright needed)
-      const extractJs = `(() => {
-    const rgbToHex = (rgb) => {
-      if (!rgb || rgb === 'rgba(0, 0, 0, 0)') return 'transparent';
-      const match = rgb.match(/\\d+/g);
-      if (!match || match.length < 3) return rgb;
-      const [r, g, b] = match.map(Number);
-      return '#' + [r, g, b].map(x => x.toString(16).padStart(2, '0')).join('');
-    };
+      const { snap, images } = await withHeadlessPage(url, { width: +options.width, height: +options.height, settleMs: 2500, bypassCSP: true },
+        (page) => snapshotUrl(page, { maxNodes: +options.maxNodes, onProgress: (m) => { spinner.text = m + '...'; } }));
+      const root = snap.root;
+      if (options.name) root.name = options.name;
 
-    const getStyles = (el) => {
-      const cs = window.getComputedStyle(el);
-      return {
-        color: rgbToHex(cs.color),
-        bgColor: rgbToHex(cs.backgroundColor),
-        fontSize: parseInt(cs.fontSize) || 16,
-        fontWeight: parseInt(cs.fontWeight) || 400,
-        fontFamily: cs.fontFamily.split(',')[0].replace(/"/g, '').trim(),
-        borderRadius: parseInt(cs.borderRadius) || 0,
-        borderWidth: parseInt(cs.borderWidth) || 0,
-        borderColor: rgbToHex(cs.borderColor),
-        paddingTop: parseInt(cs.paddingTop) || 0,
-        paddingRight: parseInt(cs.paddingRight) || 0,
-        paddingBottom: parseInt(cs.paddingBottom) || 0,
-        paddingLeft: parseInt(cs.paddingLeft) || 0
-      };
-    };
-
-    const results = {
-      url: window.location.href,
-      title: document.title,
-      viewport: { width: window.innerWidth, height: window.innerHeight },
-      bodyBg: rgbToHex(window.getComputedStyle(document.body).backgroundColor),
-      elements: []
-    };
-
-    // Get headings
-    document.querySelectorAll('h1, h2, h3').forEach(el => {
-      const rect = el.getBoundingClientRect();
-      if (rect.width > 20 && rect.height > 10 && rect.top < 1200 && rect.top > -50) {
-        results.elements.push({
-          type: 'heading',
-          tag: el.tagName.toLowerCase(),
-          text: (el.innerText || '').slice(0, 200).trim(),
-          x: Math.round(rect.x),
-          y: Math.round(rect.y),
-          w: Math.round(rect.width),
-          h: Math.round(rect.height),
-          ...getStyles(el)
-        });
-      }
-    });
-
-    // Get buttons
-    document.querySelectorAll('button, [role="button"], input[type="submit"], a[class*="btn"], [class*="button"]').forEach(el => {
-      const rect = el.getBoundingClientRect();
-      if (rect.width > 30 && rect.height > 20 && rect.top < 1200 && rect.top > -50) {
-        results.elements.push({
-          type: 'button',
-          text: (el.innerText || el.value || '').slice(0, 80).trim(),
-          x: Math.round(rect.x),
-          y: Math.round(rect.y),
-          w: Math.round(rect.width),
-          h: Math.round(rect.height),
-          ...getStyles(el)
-        });
-      }
-    });
-
-    // Get inputs
-    document.querySelectorAll('input[type="text"], input[type="email"], input[type="password"], textarea').forEach(el => {
-      const rect = el.getBoundingClientRect();
-      if (rect.width > 50 && rect.height > 20 && rect.top < 1200 && rect.top > -50) {
-        results.elements.push({
-          type: 'input',
-          placeholder: el.placeholder || '',
-          x: Math.round(rect.x),
-          y: Math.round(rect.y),
-          w: Math.round(rect.width),
-          h: Math.round(rect.height),
-          ...getStyles(el)
-        });
-      }
-    });
-
-    // Get paragraphs/labels
-    document.querySelectorAll('p, label, span').forEach(el => {
-      const rect = el.getBoundingClientRect();
-      const text = (el.innerText || '').trim();
-      if (rect.width > 20 && rect.height > 10 && rect.top < 1200 && rect.top > -50 && text.length > 2 && text.length < 500) {
-        results.elements.push({
-          type: 'text',
-          text: text.slice(0, 200),
-          x: Math.round(rect.x),
-          y: Math.round(rect.y),
-          w: Math.round(rect.width),
-          h: Math.round(rect.height),
-          ...getStyles(el)
-        });
-      }
-    });
-
-    return results;
-  })()`;
-      const data = await withHeadlessPage(url, { width: +options.width, height: +options.height, settleMs: 3000 }, (page) => page.eval(extractJs));
-      spinner.text = 'Generating Figma code...';
-
-      // Step 2: Generate Figma code
-      const hexToRgbCodeStr = (hex) => {
-        if (!hex || hex === 'transparent') return '{ r: 1, g: 1, b: 1 }';
-        const h = hex.replace('#', '');
-        const r = (parseInt(h.slice(0, 2), 16) / 255).toFixed(3);
-        const g = (parseInt(h.slice(2, 4), 16) / 255).toFixed(3);
-        const b = (parseInt(h.slice(4, 6), 16) / 255).toFixed(3);
-        return `{ r: ${r}, g: ${g}, b: ${b} }`;
-      };
-
-      // Normalize font family name (Playwright returns lowercase)
-      const normalizeFontFamily = (family) => {
-        if (!family) return 'Inter';
-        const f = family.toLowerCase();
-        if (f.includes('inter')) return 'Inter';
-        if (f.includes('roboto')) return 'Roboto';
-        if (f.includes('arial')) return 'Arial';
-        if (f.includes('helvetica')) return 'Helvetica';
-        if (f.includes('georgia')) return 'Georgia';
-        if (f.includes('times')) return 'Times New Roman';
-        if (f.includes('verdana')) return 'Verdana';
-        if (f.includes('open sans')) return 'Open Sans';
-        if (f.includes('lato')) return 'Lato';
-        if (f.includes('montserrat')) return 'Montserrat';
-        if (f.includes('poppins')) return 'Poppins';
-        if (f.includes('source sans')) return 'Source Sans Pro';
-        // Capitalize first letter of each word
-        return family.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ');
-      };
-
-      // Get font style based on weight (handles different font naming conventions)
-      const getFontStyle = (weight, family) => {
-        const w = weight || 400;
-        const f = (family || '').toLowerCase();
-
-        // Inter uses "Semi Bold" with space
-        if (f.includes('inter')) {
-          if (w >= 700) return 'Bold';
-          if (w >= 600) return 'Semi Bold';
-          if (w >= 500) return 'Medium';
-          return 'Regular';
+      // fonts: ask Figma which of the page's families it has
+      spinner.text = 'Matching fonts...';
+      const wanted = new Set(['inter', 'sf pro', 'sf pro text', 'segoe ui', 'roboto']);
+      walkTree(root, (n) => { if (n.k === 'text') for (const s of n.segs) for (const f of cssFamilies(s.st.fam)) for (const c of familyCandidates(f)) wanted.add(c.toLowerCase()); });
+      const available = await evalBig(`const want = new Set(${JSON.stringify([...wanted])});
+const out = {};
+for (const f of await figma.listAvailableFontsAsync()) {
+  const k = f.fontName.family.toLowerCase();
+  if (!want.has(k)) continue;
+  (out[k] ||= { family: f.fontName.family, styles: [] }).styles.push(f.fontName.style);
+}
+return out;`) || {};
+      const cache = new Map(), substituted = new Set();
+      const fontFor = (st) => {
+        const key = st.fam + '|' + st.wt + '|' + st.it;
+        if (!cache.has(key)) {
+          const f = resolveFont(st.fam, st.wt, st.it, available);
+          if (f.substituted) substituted.add(f.substituted);
+          cache.set(key, f);
         }
+        return cache.get(key);
+      };
+      finalizeTree(root, images, fontFor);
 
-        // Most other fonts use "SemiBold" without space
-        if (w >= 700) return 'Bold';
-        if (w >= 600) return 'SemiBold';
-        if (w >= 500) return 'Medium';
-        return 'Regular';
+      const fontsOf = (nodes) => {
+        const set = new Map();
+        for (const n of nodes) walkTree(n, (x) => { if (x.k === 'text') for (const r of x.ranges) set.set(r.font.family + '|' + r.font.style, r.font); });
+        return [...set.values()];
       };
 
-      // Collect unique font family + style combinations
-      const fonts = new Set();
-      data.elements.forEach(el => {
-        const family = normalizeFontFamily(el.fontFamily);
-        const style = getFontStyle(el.fontWeight, el.fontFamily);
-        fonts.add(JSON.stringify({ family, style }));
-      });
-      // Always include a fallback
-      fonts.add(JSON.stringify({ family: 'Inter', style: 'Regular' }));
-
-      // Build Figma script
-      let figmaCode = `(async function() {
-  // Font fallback map: requested font → available font
-  const fontMap = new Map();
-  const fallbackFont = { family: 'Inter', style: 'Regular' };
-
-  // Load font with fallback chain
-  const loadFont = async (family, style) => {
-    const key = family + '|' + style;
-
-    // Try exact match
-    try {
-      await figma.loadFontAsync({ family, style });
-      fontMap.set(key, { family, style });
-      return;
-    } catch {}
-
-    // Try Regular style
-    try {
-      await figma.loadFontAsync({ family, style: 'Regular' });
-      fontMap.set(key, { family, style: 'Regular' });
-      return;
-    } catch {}
-
-    // Fall back to Inter
-    await figma.loadFontAsync(fallbackFont);
-    fontMap.set(key, fallbackFont);
-  };
-
-  // Get available font (with fallback)
-  const getFont = (family, style) => {
-    const key = family + '|' + style;
-    return fontMap.get(key) || fallbackFont;
-  };
-
-${[...fonts].map(f => {
-  const { family, style } = JSON.parse(f);
-  return `  await loadFont("${family}", "${style}");`;
-}).join('\n')}
-
-  // Smart positioning
-  let smartX = 0;
-  figma.currentPage.children.forEach(n => { smartX = Math.max(smartX, n.x + n.width); });
-  smartX += 100;
-
-  // Main desktop frame
-  const main = figma.createFrame();
-  main.name = "${options.name}";
-  main.resize(${options.width}, ${options.height});
-  main.fills = [{ type: "SOLID", color: ${hexToRgbCodeStr(data.bodyBg)} }];
-  main.x = smartX;
-  main.y = 0;
-  main.clipsContent = true;
-
-`;
-
-      // Add elements
-      data.elements.forEach((el, i) => {
-        const fontFamily = normalizeFontFamily(el.fontFamily);
-        const fontStyle = getFontStyle(el.fontWeight, el.fontFamily);
-
-        if (el.type === 'heading' || el.type === 'text') {
-          const text = (el.text || '').replace(/"/g, '\\"').replace(/\n/g, '\\n');
-          if (!text) return;
-          figmaCode += `
-  // ${el.type}: ${text.slice(0, 30)}
-  const t${i} = figma.createText();
-  t${i}.fontName = getFont("${fontFamily}", "${fontStyle}");
-  t${i}.characters = "${text}";
-  t${i}.fontSize = ${el.fontSize || 16};
-  t${i}.fills = [{ type: "SOLID", color: ${hexToRgbCodeStr(el.color)} }];
-  t${i}.x = ${el.x};
-  t${i}.y = ${el.y};
-  main.appendChild(t${i});
-`;
-        } else if (el.type === 'button') {
-          const text = (el.text || '').replace(/"/g, '\\"').replace(/\n/g, ' ').trim();
-          if (!text) return;
-          figmaCode += `
-  // Button: ${text.slice(0, 30)}
-  const btn${i} = figma.createFrame();
-  btn${i}.name = "${text.slice(0, 20)}";
-  btn${i}.resize(${el.w}, ${el.h});
-  btn${i}.x = ${el.x};
-  btn${i}.y = ${el.y};
-  btn${i}.cornerRadius = ${el.borderRadius || 0};
-  btn${i}.fills = [{ type: "SOLID", color: ${hexToRgbCodeStr(el.bgColor)} }];
-  ${el.borderWidth > 0 ? `btn${i}.strokes = [{ type: "SOLID", color: ${hexToRgbCodeStr(el.borderColor)} }]; btn${i}.strokeWeight = ${el.borderWidth};` : ''}
-  btn${i}.layoutMode = "HORIZONTAL";
-  btn${i}.primaryAxisAlignItems = "CENTER";
-  btn${i}.counterAxisAlignItems = "CENTER";
-  const btnTxt${i} = figma.createText();
-  btnTxt${i}.fontName = getFont("${fontFamily}", "${fontStyle}");
-  btnTxt${i}.characters = "${text}";
-  btnTxt${i}.fontSize = ${el.fontSize || 14};
-  btnTxt${i}.fills = [{ type: "SOLID", color: ${hexToRgbCodeStr(el.color)} }];
-  btn${i}.appendChild(btnTxt${i});
-  main.appendChild(btn${i});
-`;
-        } else if (el.type === 'input') {
-          const placeholder = (el.placeholder || 'Enter text...').replace(/"/g, '\\"');
-          figmaCode += `
-  // Input
-  const input${i} = figma.createFrame();
-  input${i}.name = "Input";
-  input${i}.resize(${el.w}, ${el.h});
-  input${i}.x = ${el.x};
-  input${i}.y = ${el.y};
-  input${i}.cornerRadius = ${el.borderRadius || 4};
-  input${i}.fills = [{ type: "SOLID", color: ${hexToRgbCodeStr(el.bgColor)} }];
-  ${el.borderWidth > 0 ? `input${i}.strokes = [{ type: "SOLID", color: ${hexToRgbCodeStr(el.borderColor)} }]; input${i}.strokeWeight = ${el.borderWidth};` : ''}
-  input${i}.layoutMode = "HORIZONTAL";
-  input${i}.counterAxisAlignItems = "CENTER";
-  input${i}.paddingLeft = ${el.paddingLeft || 12};
-  const ph${i} = figma.createText();
-  ph${i}.fontName = getFont("${fontFamily}", "Regular");
-  ph${i}.characters = "${placeholder}";
-  ph${i}.fontSize = ${el.fontSize || 14};
-  ph${i}.fills = [{ type: "SOLID", color: { r: 0.6, g: 0.6, b: 0.6 } }];
-  input${i}.appendChild(ph${i});
-  main.appendChild(input${i});
-`;
+      // build: the page frame first, then its children in batches
+      spinner.text = 'Building in Figma...';
+      const errors = [];
+      let errorCount = 0, built = 0;
+      const total = countNodes(root);
+      const run = async (data) => {
+        const res = await evalBig(builderCode(data));
+        if (res && res.errors) { errors.push(...res.errors); errorCount += res.errorCount || 0; }
+        return res || { made: [] };
+      };
+      const sendChildren = async (parentId, frame) => {
+        for (const b of planBatches(frame.children)) {
+          const res = await run({ parentId, px: frame.x, py: frame.y, fonts: fontsOf(b.nodes), nodes: b.nodes });
+          for (const n of b.nodes) walkTree(n, () => built++);
+          spinner.text = `Building in Figma... ${Math.min(built, total)}/${total} layers`;
+          if (b.shellOf && res.made[0]) await sendChildren(res.made[0], b.shellOf);
         }
-      });
+      };
+      const top = await run({ parentId: null, fonts: [], nodes: [{ ...root, children: [] }] });
+      const rootId = top.made[0];
+      if (!rootId) throw new Error('Figma did not create the page frame' + (errors[0] ? ': ' + errors[0] : ''));
+      await sendChildren(rootId, root);
 
-      figmaCode += `
-  figma.viewport.scrollAndZoomIntoView([main]);
-  return "Recreated ${data.elements.length} elements from ${url}";
-})()`;
-
-      // Step 3: Execute via daemon (fast) or direct connection (fallback)
-      spinner.text = 'Creating in Figma...';
-      await fastEval(figmaCode);
-
-      spinner.succeed('Page recreated in Figma');
-      console.log(chalk.green('✓ ') + chalk.white(`Created ${data.elements.length} elements`));
-      console.log(chalk.gray(`  Frame: "${options.name}" (${options.width}x${options.height})`));
-      console.log(chalk.gray(`  Source: ${url}`));
-
+      const s = snap.stats;
+      spinner.succeed(`Recreated ${url} in ${Math.round((Date.now() - t0) / 1000)}s`);
+      console.log(chalk.gray(`  Frame "${root.name}" ${Math.round(root.w)}x${Math.round(root.h)} (id ${rootId})`));
+      console.log(chalk.gray(`  ${s.frames} boxes, ${s.texts} text layers, ${s.svgs} icons, ${s.rasters} images`));
+      if (substituted.size) console.log(chalk.yellow(`  Fonts not in Figma, set in Inter: ${[...substituted].join(', ')}`));
+      if (s.skippedFixed) console.log(chalk.gray(`  Left out ${s.skippedFixed} floating element(s) (chat widgets, cookie bars)`));
+      if (s.truncated) console.log(chalk.yellow(`  Stopped after ${options.maxNodes} elements. Raise it with --max-nodes`));
+      if (errorCount) {
+        console.log(chalk.yellow(`  ${errorCount} layer(s) could not be created:`));
+        for (const e of errors.slice(0, 5)) console.log(chalk.gray('    ' + e));
+      }
+      process.exit(0);
     } catch (e) {
       spinner.fail('Recreation failed: ' + e.message);
       if (process.env.DEBUG) console.error(e);
+      process.exit(1);
     }
   });
 

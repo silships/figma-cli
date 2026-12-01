@@ -28,6 +28,8 @@ CLI that controls Figma Desktop directly. No API key needed.
 | "list variables" | `figma-cli var list` |
 | "find nodes named X" | `figma-cli find "X"` |
 | "what's on canvas" | `figma-cli canvas info` |
+| "rebuild / recreate this website in Figma" (any URL, localhost too) | `figma-cli recreate-url "<url>"` (1:1 from the live DOM, never rebuild it with render) |
+| "design something based on this site" | `figma-cli read-url "<url>" --screenshot page.jpg` (outline + every screenshot), then `render` |
 | "export as PNG/SVG" | `figma-cli export png` |
 | "extract gradient from image" / "rebuild this gradient" | `figma-cli gradient extract <image>` |
 | "apply image gradient to a frame" | `figma-cli gradient extract <image> --apply-to <nodeId>` |

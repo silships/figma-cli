@@ -39,7 +39,7 @@ function session(wsUrl) {
 
 // Run fn(page) on `url` loaded at the given viewport. page.eval(expr) returns
 // the value, page.screenshot(opts) returns a Buffer.
-export async function withHeadlessPage(url, { width = 1440, height = 900, settleMs = 1500, timeoutMs = 45000 } = {}, fn) {
+export async function withHeadlessPage(url, { width = 1440, height = 900, settleMs = 1500, timeoutMs = 45000, bypassCSP = false } = {}, fn) {
   const browser = detectBrowser();
   if (!browser) throw new Error('No Chrome, Edge, Brave or Chromium found. Install Google Chrome.');
   const profile = mkdtempSync(join(tmpdir(), 'figma-cli-headless-'));
@@ -63,27 +63,40 @@ export async function withHeadlessPage(url, { width = 1440, height = 900, settle
     s = await session(target.webSocketDebuggerUrl);
     await s.send('Page.enable');
     await s.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+    // recreate-url draws captured pixels back into the page (data: images),
+    // which a strict Content-Security-Policy would block.
+    if (bypassCSP) await s.send('Page.setBypassCSP', { enabled: true });
     const loaded = new Promise((res) => s.on((m) => { if (m.method === 'Page.loadEventFired') res(); }));
     const nav = await s.send('Page.navigate', { url });
     if (nav.errorText) throw new Error(`Could not open ${url} (${nav.errorText})`);
-    await Promise.race([loaded, sleep(timeoutMs)]);
+    let loadTimer;
+    await Promise.race([loaded, new Promise((r) => { loadTimer = setTimeout(r, timeoutMs); })]);
+    clearTimeout(loadTimer); // a pending 45s timer kept short scripts alive
     await sleep(settleMs); // fonts, client-side rendering, entry animations
     const page = {
+      width,
+      height,
+      send: (method, params) => s.send(method, params),
       eval: async (expression) => {
         const r = await s.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
         if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
         return r.result.value;
       },
-      // Full page, capped so the image stays readable and small.
-      screenshot: async ({ maxHeight = 4000, quality = 70 } = {}) => {
+      // The full page as JPEG pieces of at most pieceHeight px, so an agent
+      // can read every part of a long page at full width. captureBeyondViewport
+      // keeps the layout (100vh sections stay one screen tall).
+      screenshots: async ({ pieceHeight = 4000, quality = 70 } = {}) => {
         const { cssContentSize } = await s.send('Page.getLayoutMetrics');
-        const h = Math.min(Math.ceil(cssContentSize?.height || height), maxHeight);
-        await s.send('Emulation.setDeviceMetricsOverride', { width, height: h, deviceScaleFactor: 1, mobile: false });
-        await sleep(300);
-        const { data } = await s.send('Page.captureScreenshot', { format: 'jpeg', quality, clip: { x: 0, y: 0, width, height: h, scale: 1 } });
-        await s.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
-        return Buffer.from(data, 'base64');
+        const total = Math.ceil(cssContentSize?.height || height);
+        const out = [];
+        for (let y = 0; y < total; y += pieceHeight) {
+          const { data } = await s.send('Page.captureScreenshot', { format: 'jpeg', quality, captureBeyondViewport: true,
+            clip: { x: 0, y, width, height: Math.min(pieceHeight, total - y), scale: 1 } });
+          out.push(Buffer.from(data, 'base64'));
+        }
+        return out;
       },
+      screenshot: async (opts = {}) => (await page.screenshots({ pieceHeight: opts.maxHeight || 4000, quality: opts.quality }))[0],
     };
     return await fn(page);
   } finally {
@@ -143,8 +156,8 @@ export const OUTLINE_JS = `(() => {
   lines.push('Title: ' + document.title);
   lines.push('Page: ' + document.documentElement.scrollWidth + 'x' + document.documentElement.scrollHeight + ', background ' + pageBg);
 
-  const SEL = 'h1,h2,h3,h4,h5,h6,p,li,button,a,input,textarea,select,img,svg,label,blockquote,figcaption,td,th,span,div';
-  for (const b of blocks.slice(0, 30)) {
+  const SEL = 'h1,h2,h3,h4,h5,h6,p,li,button,a,input,textarea,select,img,svg,label,blockquote,figcaption,td,th,span,div,article,summary,b,strong,em,small';
+  for (const b of blocks.slice(0, 80)) {
     const r = b.getBoundingClientRect();
     const cs = getComputedStyle(b);
     const bg = hex(cs.backgroundColor);
@@ -156,7 +169,7 @@ export const OUTLINE_JS = `(() => {
     let n = 0;
     const seen = new Set();
     for (const el of b.querySelectorAll(SEL)) {
-      if (n >= 18) { lines.push('  …'); break; }
+      if (n >= 150) { lines.push('  …'); break; }
       if (!vis(el)) continue;
       if ([...seen].some((s) => s.contains(el))) continue;
       const t = el.tagName.toLowerCase();
@@ -172,7 +185,18 @@ export const OUTLINE_JS = `(() => {
       else if (t === 'svg') { if (er.width >= 40) line = 'GRAPHIC svg'; else continue; }
       else if (t === 'a' && txt(el) && txt(el).length < 40) line = 'LINK "' + txt(el) + '" ' + hex(ecs.color);
       else if (['p', 'li', 'blockquote', 'figcaption', 'label', 'td', 'th'].includes(t) && txt(el)) { line = t.toUpperCase() + ' "' + txt(el).slice(0, 140) + '" ' + font(ecs) + ' ' + hex(ecs.color); count(fonts, font(ecs)); }
-      else if ((t === 'span' || t === 'div') && el.children.length === 0 && txt(el) && txt(el).length > 1) { line = 'TEXT "' + txt(el).slice(0, 160) + '" ' + font(ecs) + ' ' + hex(ecs.color); count(fonts, font(ecs)); }
+      // text that sits next to child elements too ("$49" before "<span>/ month</span>")
+      else if (['span', 'div', 'summary', 'b', 'strong', 'em', 'small'].includes(t) && txt(el) && txt(el).length > 1 && (el.children.length === 0 || [...el.childNodes].some((c) => c.nodeType === 3 && c.textContent.trim()) || [...el.children].every((c) => getComputedStyle(c).display.startsWith('inline')))) { line = 'TEXT "' + txt(el).slice(0, 160) + '" ' + font(ecs) + ' ' + hex(ecs.color); count(fonts, font(ecs)); }
+      // cards and panels: their fill, border, radius and shadow (contents follow)
+      else if (el !== b && ['div', 'li', 'article', 'a'].includes(t) && er.width >= 60 && er.height >= 30) {
+        const bgc = hex(ecs.backgroundColor), bw = parseFloat(ecs.borderTopWidth) || 0, sh = ecs.boxShadow && ecs.boxShadow !== 'none';
+        const grad = ecs.backgroundImage && ecs.backgroundImage !== 'none';
+        if (bgc || bw > 0 || sh || grad) {
+          lines.push('  BOX' + (bgc ? ' bg ' + bgc : '') + (grad ? (ecs.backgroundImage.includes('gradient') ? ' gradient' : ' image') : '') + (bw > 0 ? ' border ' + bw + 'px ' + hex(ecs.borderTopColor) : '') + ' radius ' + Math.round(parseFloat(ecs.borderTopLeftRadius) || 0) + (sh ? ' shadow' : '') + pos);
+          n++;
+        }
+        continue;
+      }
       if (!line) continue;
       seen.add(el);
       lines.push('  ' + line + pos);
@@ -183,6 +207,6 @@ export const OUTLINE_JS = `(() => {
   // The summary always survives; a very long page loses its last blocks.
   const tail = '\\n\\nFonts used most: ' + top(fonts) + '\\nButton colors: ' + top(colors);
   let body = lines.join('\\n');
-  if (body.length > 22000) body = body.slice(0, 22000).replace(/\\n[^\\n]*$/, '') + '\\n… (page continues, see the screenshot)';
+  if (body.length > 60000) body = body.slice(0, 60000).replace(/\\n[^\\n]*$/, '') + '\\n… (page continues, see the screenshot)';
   return body + tail;
 })()`;
