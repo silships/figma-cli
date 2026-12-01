@@ -21,8 +21,13 @@ const walkTree = (node, fn) => { fn(node); for (const c of node.children || []) 
 // → { rootId, root, stats, substituted[], errors[], errorCount, themeApplied }
 export async function recreatePage(url, { width = 1440, height = 900, name, maxNodes = 15000, theme, place, onProgress = () => {} } = {}) {
   url = normalizeUrl(url);
-  const { snap, images, themeApplied } = await withHeadlessPage(url, { width, height, settleMs: 2500, bypassCSP: true },
+  const shot = await withHeadlessPage(url, { width, height, settleMs: 2500, bypassCSP: true },
     (page) => snapshotUrl(page, { maxNodes, theme, onProgress }));
+  return buildPage(shot, url, { name, theme, place, onProgress });
+}
+
+// Build a snapshot (from snapshotUrl) in Figma.
+export async function buildPage({ snap, images, themeApplied }, url, { name, theme, place, onProgress = () => {} } = {}) {
   const root = snap.root;
   if (name) root.name = name;
   else if (theme === 'dark' && themeApplied) root.name += ' · Dark';

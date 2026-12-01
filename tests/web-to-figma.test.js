@@ -175,3 +175,19 @@ describe('backgrounds that reach past several boxes', () => {
     assert.deepStrictEqual(tree.children.map((c) => c.name), ['Glow', 'intro', 'section']);
   });
 });
+
+describe('capture bands', async () => {
+  const { planBands } = await import('../src/lib/web-to-figma.js');
+  it('groups small images that do not overlap, keeps big ones apart', () => {
+    const jobs = [
+      { id: 0, x: 0, y: 0, w: 100, h: 100 }, { id: 1, x: 200, y: 0, w: 100, h: 100 },
+      { id: 2, x: 50, y: 50, w: 100, h: 100 }, // overlaps 0 and 1 → another band
+      { id: 3, x: 0, y: 3000, w: 100, h: 100 },
+      { id: 4, x: 0, y: 0, w: 1440, h: 21000 },
+    ];
+    const { bands, big } = planBands(jobs);
+    assert.deepStrictEqual(big.map((j) => j.id), [4]);
+    for (const b of bands) for (const a of b.jobs) for (const c of b.jobs) if (a !== c) assert.ok(!(a.x < c.x + c.w && a.x + a.w > c.x && a.y < c.y + c.h && a.y + a.h > c.y));
+    assert.strictEqual(bands.flatMap((b) => b.jobs).length, 4);
+  });
+});

@@ -251,6 +251,80 @@ async function captureJob(page, job) {
   return parts;
 }
 
+// Several small rasters in one screenshot: every job of a band is isolated at
+// once, Chrome draws the band one time, and the page cuts the pieces out.
+// Jobs in one band never overlap, so no piece shows its neighbour.
+// 177 captures at ~95 ms became ~20.
+const BAND = 1400;
+export function planBands(jobs) {
+  const small = jobs.filter((j) => j.h <= BAND && j.w * j.h <= 1440 * 1200).sort((a, b) => a.y - b.y);
+  const big = jobs.filter((j) => !small.includes(j));
+  const bands = [];
+  let rest = small;
+  while (rest.length) {
+    const next = [];
+    let band = null;
+    for (const j of rest) {
+      const hit = (o) => j.x < o.x + o.w && j.x + j.w > o.x && j.y < o.y + o.h && j.y + j.h > o.y;
+      if (!band || j.y + j.h > band.y + BAND) { band = { y: j.y, jobs: [] }; bands.push(band); }
+      if (band.jobs.some(hit)) next.push(j); else band.jobs.push(j);
+    }
+    rest = next;
+  }
+  for (const b of bands) b.h = Math.max(...b.jobs.map((j) => j.y + j.h)) - b.y;
+  return { bands, big };
+}
+
+async function captureBand(page, band, pageW) {
+  await page.eval(`(() => {
+    document.querySelectorAll('[data-fc-t],[data-fc-sub],[data-fc-anc],[data-fc-notext]').forEach((e) => { e.removeAttribute('data-fc-t'); e.removeAttribute('data-fc-sub'); e.removeAttribute('data-fc-anc'); e.removeAttribute('data-fc-notext'); });
+    for (const j of ${JSON.stringify(band.jobs.map((j) => ({ id: j.id, sub: j.mode === 'subtree', notext: !!j.notext })))}) {
+      const el = window.__fcEls[j.id];
+      el.setAttribute('data-fc-t', '');
+      if (j.sub) el.setAttribute('data-fc-sub', '');
+      if (j.notext) el.setAttribute('data-fc-notext', '');
+      for (let a = el.parentElement; a; a = a.parentElement) a.setAttribute('data-fc-anc', '');
+    }
+  })()`);
+  const scale = 2;
+  const { data } = await page.send('Page.captureScreenshot', {
+    format: 'png', captureBeyondViewport: true, fromSurface: true,
+    clip: { x: 0, y: band.y, width: pageW, height: band.h, scale },
+  });
+  const cuts = band.jobs.map((j) => ({ id: j.id, x: Math.round(j.x * scale), y: Math.round((j.y - band.y) * scale), w: Math.max(1, Math.round(j.w * scale)), h: Math.max(1, Math.round(j.h * scale)) }));
+  const res = await page.eval(`new Promise((resolve) => {
+    const i = new Image();
+    i.onload = () => {
+      const out = {};
+      for (const c of ${JSON.stringify(cuts)}) {
+        const cv = document.createElement('canvas'); cv.width = c.w; cv.height = c.h;
+        const x = cv.getContext('2d', { willReadFrequently: true }); x.drawImage(i, -c.x, -c.y);
+        const d = x.getImageData(0, 0, c.w, c.h).data;
+        let minX = c.w, minY = c.h, maxX = -1, maxY = -1, opaque = true;
+        for (let yy = 0; yy < c.h; yy++) for (let xx = 0; xx < c.w; xx++) {
+          const a = d[(yy * c.w + xx) * 4 + 3];
+          if (a < 255) opaque = false;
+          if (a > 3) { if (xx < minX) minX = xx; if (xx > maxX) maxX = xx; if (yy < minY) minY = yy; if (yy > maxY) maxY = yy; }
+        }
+        if (maxX < 0) { out[c.id] = null; continue; }
+        const o = document.createElement('canvas'); o.width = maxX - minX + 1; o.height = maxY - minY + 1;
+        o.getContext('2d').drawImage(cv, -minX, -minY);
+        const url = opaque ? o.toDataURL('image/jpeg', 0.9) : o.toDataURL('image/png');
+        out[c.id] = { minX, minY, w: o.width, h: o.height, data: url.slice(url.indexOf(',') + 1) };
+      }
+      resolve(out);
+    };
+    i.onerror = () => resolve({});
+    i.src = 'data:image/png;base64,${data}';
+  })`);
+  const images = {};
+  for (const j of band.jobs) {
+    const r = res[j.id];
+    images[j.id] = r ? [{ x: j.x + r.minX / scale, y: j.y + r.minY / scale, w: r.w / scale, h: r.h / scale, data: r.data }] : [];
+  }
+  return images;
+}
+
 // ---------- the whole pipeline on the Chrome side ----------
 
 const SETTLE_JS = `(async () => { await new Promise((r) => setTimeout(r, 500));
@@ -267,8 +341,8 @@ export async function switchToDark(page) {
 }
 
 // light → dark color pairs of a page's own dark theme, per use
-export async function themePairs(page) {
-  await page.eval(PREPARE_JS);
+export async function themePairs(page, { prepared } = {}) {
+  if (!prepared) await page.eval(PREPARE_JS);
   await page.eval(SNAPSHOT_JS({}));
   await page.eval(PAIR_LIGHT_JS);
   const how = await switchToDark(page);
@@ -276,11 +350,11 @@ export async function themePairs(page) {
   return { how, pairs: await page.eval(PAIR_JS) };
 }
 
-export async function snapshotUrl(page, { maxNodes, theme, onProgress = () => {} } = {}) {
+export async function snapshotUrl(page, { maxNodes, theme, prepared, themeApplied: already, onProgress = () => {} } = {}) {
   onProgress('Loading every section of the page');
-  await page.eval(PREPARE_JS);
-  let themeApplied = null;
-  if (theme === 'dark') {
+  if (!prepared) await page.eval(PREPARE_JS);
+  let themeApplied = already || null;
+  if (theme === 'dark' && !already) {
     onProgress('Switching the page to its dark theme');
     themeApplied = await switchToDark(page);
   }
@@ -289,9 +363,17 @@ export async function snapshotUrl(page, { maxNodes, theme, onProgress = () => {}
   await page.send('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0, b: 0, a: 0 } });
   await page.eval(`(() => { const s = document.createElement('style'); s.id = '__fc_iso'; s.textContent = ${JSON.stringify(ISOLATE_CSS)}; document.head.appendChild(s); })()`);
   const images = {};
+  const { bands, big } = planBands(snap.rasters);
   let done = 0;
-  for (const job of snap.rasters) {
-    if (++done % 10 === 1) onProgress(`Capturing images ${done}/${snap.rasters.length}`);
+  const total = snap.rasters.length;
+  for (const b of bands) {
+    onProgress(`Capturing images ${done + 1}/${total}`);
+    try { Object.assign(images, await captureBand(page, b, snap.pageW)); }
+    catch { for (const j of b.jobs) { try { images[j.id] = await captureJob(page, j); } catch { images[j.id] = []; } } }
+    done += b.jobs.length;
+  }
+  for (const job of big) {
+    onProgress(`Capturing images ${++done}/${total}`);
     try { images[job.id] = await captureJob(page, job); } catch { images[job.id] = []; }
   }
   return { snap, images, themeApplied };

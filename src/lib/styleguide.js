@@ -537,3 +537,11 @@ else if (DATA.arg) {
 }
 return n ? { id: n.id, name: n.name } : null;
 `;
+
+// Set the Dark values of existing variables (once the site's own dark theme is read).
+export const UPDATE_DARK_JS = `
+const DATA = __DATA__;
+const rgb = (h) => ({ r: parseInt(h.slice(1, 3), 16) / 255, g: parseInt(h.slice(3, 5), 16) / 255, b: parseInt(h.slice(5, 7), 16) / 255 });
+for (const t of DATA.tokens) { const v = await figma.variables.getVariableByIdAsync(DATA.vars[t.name]); if (v) v.setValueForMode(DATA.darkModeId, rgb(t.dark)); }
+return true;
+`;

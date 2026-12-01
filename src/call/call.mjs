@@ -42,7 +42,9 @@ const SHIM_DIR = resolve(realpathSync(tmpdir()), 'figma-call-bin');
 
 // Env for every claude call: never an API key, so it always bills the plan.
 const planEnv = () => {
-  const e = { ...process.env, MAX_THINKING_TOKENS: '0', PATH: `${SHIM_DIR}:${process.env.PATH || ''}` };
+  // recreate-url, styleguide --dark and dark-mode run for minutes: the
+  // agent's shell must not kill them at the default 2 minutes
+  const e = { ...process.env, MAX_THINKING_TOKENS: '0', BASH_DEFAULT_TIMEOUT_MS: '600000', BASH_MAX_TIMEOUT_MS: '600000', PATH: `${SHIM_DIR}:${process.env.PATH || ''}` };
   delete e.ANTHROPIC_API_KEY; delete e.ANTHROPIC_AUTH_TOKEN;
   return e;
 };

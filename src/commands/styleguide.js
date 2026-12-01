@@ -13,10 +13,10 @@ import chalk from 'chalk';
 import ora from 'ora';
 import { program, checkConnection, daemonExec } from '../lib/cli-core.js';
 import { withHeadlessPage } from '../lib/headless-page.js';
-import { themePairs, switchToDark } from '../lib/web-to-figma.js';
-import { evalBig, recreatePage } from '../lib/recreate.js';
+import { themePairs, snapshotUrl } from '../lib/web-to-figma.js';
+import { evalBig, buildPage } from '../lib/recreate.js';
 import {
-  inject, ANALYZE_JS, TOKENS_JS, BIND_JS, FILL_JS, DARK_JS, FIND_MODE_JS, RESOLVE_JS,
+  inject, ANALYZE_JS, TOKENS_JS, BIND_JS, FILL_JS, DARK_JS, FIND_MODE_JS, RESOLVE_JS, UPDATE_DARK_JS,
   shortName, planColors, planTypes, styleguideJsx,
 } from '../lib/styleguide.js';
 
@@ -26,27 +26,24 @@ async function resolveFrame(arg) {
   return f;
 }
 
-// The site's own dark theme as light → dark color pairs (or none).
-async function sitePairs(analysis, spinner) {
-  const src = analysis.source;
-  if (!src || !src.url || src.theme === 'dark') return { how: null, pairs: [] };
-  spinner.text = `Reading the dark theme of ${src.url}...`;
-  try {
-    return await withHeadlessPage(src.url, { settleMs: 2500, bypassCSP: true }, (page) => themePairs(page));
-  } catch { return { how: null, pairs: [] }; }
+// One hidden Chrome for the whole job, running while Figma works: the page
+// loads once, its light colors are read, it switches to its own dark theme,
+// the dark colors are read and (for --dark) the dark page is captured.
+function siteJob(url, wantDarkPage) {
+  let resolvePairs;
+  const pairs = new Promise((r) => { resolvePairs = r; });
+  const dark = withHeadlessPage(url, { settleMs: 2500, bypassCSP: true }, async (page) => {
+    const tp = await themePairs(page);
+    resolvePairs(tp);
+    if (!tp.how || !wantDarkPage) return null;
+    return snapshotUrl(page, { prepared: true, theme: 'dark', themeApplied: tp.how });
+  }).catch(() => { resolvePairs({ how: null, pairs: [] }); return null; });
+  return { pairs, dark };
 }
 
 async function copyDark(frameId, darkMap, mode) {
   const m = mode === undefined ? await evalBig(inject(FIND_MODE_JS, { id: frameId })) : mode;
   return evalBig(inject(DARK_JS, { id: frameId, darkMap, collectionId: m && m.collectionId, darkModeId: m && m.darkModeId }));
-}
-
-// The page in the site's own dark theme, 1:1. Not bound: one light color can
-// become different dark colors in different places, a variable cannot.
-async function rebuildDark(analysis, spinner) {
-  const r = await recreatePage(analysis.source.url, { theme: 'dark', onProgress: (t) => { spinner.text = 'Dark page: ' + t + '...'; } });
-  if (!r.themeApplied) { await evalBig(`(await figma.getNodeByIdAsync(${JSON.stringify(r.rootId)})).remove(); return true;`); return null; }
-  return { id: r.rootId, name: r.root.name, fromSite: true };
 }
 
 program
@@ -59,20 +56,24 @@ program
   .action(async (frame, options) => {
     await checkConnection();
     const spinner = ora('Reading the frame...').start();
+    const T0 = Date.now();
+    const timing = process.env.FIGMA_CLI_TIMING;
+    const orig = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(spinner), 'text');
+    if (timing) Object.defineProperty(spinner, 'text', { get() { return orig.get.call(this); }, set(v) { console.error(((Date.now() - T0) / 1000).toFixed(1) + 's ' + v); orig.set.call(this, v); } });
     try {
       const target = await resolveFrame(frame);
       spinner.text = `Reading colors, type and components of "${target.name}"...`;
       const a = await evalBig(inject(ANALYZE_JS, { id: target.id }));
       const prefix = options.name || shortName(a.name);
-      const site = await sitePairs(a, spinner);
-      const plan = planColors(a, site.pairs);
-      const { tokens, bindMap } = plan;
+      const src = a.source && a.source.url && a.source.theme !== 'dark' ? a.source.url : null;
+      const job = src ? siteJob(src, !!options.dark) : null;
+      const plan0 = planColors(a);
       const types = planTypes(a, prefix);
 
       spinner.text = 'Creating variables and styles...';
       const made = await evalBig(inject(TOKENS_JS, {
         collection: `${prefix} Colors`, prefix,
-        tokens: tokens.map(({ name, role, light, dark }) => ({ name, role, light, dark })),
+        tokens: plan0.tokens.map(({ name, role, light, dark }) => ({ name, role, light, dark })),
         types: types.map(({ key, family, style, size, lineHeight, letterSpacing, full }) => ({ key, family, style, size, lineHeight, letterSpacing, full })),
         shadows: a.shadows.map(({ key, effects }) => ({ key, effects })),
       }));
@@ -80,8 +81,15 @@ program
       let bound = null;
       if (options.bind !== false) {
         spinner.text = `Binding "${a.name}" to the variables and styles...`;
-        bound = await evalBig(inject(BIND_JS, { id: a.id, collectionId: made.collectionId, vars: made.vars, bindMap, textStyles: made.textStyles, effectStyles: made.effectStyles }));
+        bound = await evalBig(inject(BIND_JS, { id: a.id, collectionId: made.collectionId, vars: made.vars, bindMap: plan0.bindMap, textStyles: made.textStyles, effectStyles: made.effectStyles }));
       }
+
+      // the site's dark theme replaces the computed Dark values (names stay)
+      let site = { how: null, pairs: [] };
+      if (job) { spinner.text = `Reading the dark theme of ${src}...`; site = await job.pairs; }
+      const plan = site.how ? planColors(a, site.pairs) : plan0;
+      const { tokens } = plan;
+      if (site.how && made.darkModeId) await evalBig(inject(UPDATE_DARK_JS, { tokens: tokens.map(({ name, dark }) => ({ name, dark })), vars: made.vars, darkModeId: made.darkModeId }));
 
       spinner.text = 'Laying out the styleguide...';
       const jsx = styleguideJsx({ prefix, source: a.name, tokens, types, radii: a.radii, shadows: a.shadows, grads: a.grads, picks: a.picks, darkModes: !!made.darkModeId });
@@ -95,10 +103,17 @@ program
       if (options.dark) {
         spinner.text = 'Making the dark versions...';
         const mode = made.darkModeId ? { collectionId: made.collectionId, darkModeId: made.darkModeId } : null;
-        const page = site.how ? await rebuildDark(a, spinner) : null;
-        darks.push(page || await copyDark(a.id, plan.darkMap, mode));
-        darks.push(await copyDark(placed.id, plan.darkMap, mode));
-      }
+        const sgDark = await copyDark(placed.id, plan.darkMap, mode);
+        // the page: the site rebuilt in its own dark theme, 1:1 and not bound
+        // (one light color becomes different dark colors in different places)
+        const shot = site.how && job ? await job.dark : null;
+        if (shot && shot.themeApplied) {
+          spinner.text = 'Building the dark page...';
+          const r = await buildPage(shot, src, { theme: 'dark', onProgress: (t) => { spinner.text = 'Dark page: ' + t + '...'; } });
+          darks.push({ id: r.rootId, name: r.root.name, fromSite: true });
+        } else darks.push(await copyDark(a.id, plan.darkMap, mode));
+        darks.push(sgDark);
+      } else if (job) job.dark.catch(() => {});
 
       spinner.succeed(`Styleguide for "${a.name}" is next to it (id ${placed.id})`);
       const fromSite = tokens.filter((t) => t.fromSite).length;
@@ -130,15 +145,14 @@ program
       spinner.text = `Making "${target.name}" dark...`;
       const a = await evalBig(inject(ANALYZE_JS, { id: target.id }));
       if (a.source && a.source.url && a.source.theme !== 'dark') {
-        spinner.text = `Looking for a dark theme on ${a.source.url}...`;
-        const has = await withHeadlessPage(a.source.url, { settleMs: 2000 }, (page) => switchToDark(page)).catch(() => null);
-        if (has) {
-          const r = await recreatePage(a.source.url, { theme: 'dark', onProgress: (t) => { spinner.text = t + '...'; } });
-          if (r.themeApplied) {
-            spinner.succeed(`Dark version: "${r.root.name}" (id ${r.rootId})`);
-            console.log(chalk.gray(`  Rebuilt from ${a.source.url} in the site's own dark theme`));
-            process.exit(0);
-          }
+        spinner.text = `Opening ${a.source.url} in its dark theme...`;
+        const shot = await withHeadlessPage(a.source.url, { settleMs: 2500, bypassCSP: true },
+          (page) => snapshotUrl(page, { theme: 'dark', onProgress: (t) => { spinner.text = t + '...'; } })).catch(() => null);
+        if (shot && shot.themeApplied) {
+          const r = await buildPage(shot, a.source.url, { theme: 'dark', onProgress: (t) => { spinner.text = t + '...'; } });
+          spinner.succeed(`Dark version: "${r.root.name}" (id ${r.rootId})`);
+          console.log(chalk.gray(`  Rebuilt from ${a.source.url} in the site's own dark theme`));
+          process.exit(0);
         }
       }
       const d = await copyDark(target.id, planColors(a).darkMap);
