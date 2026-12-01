@@ -70,6 +70,45 @@ No Chrome? Edge, Brave and Chromium work too. Working in the Figma Desktop app i
 
 ---
 
+## Design by voice in your call (experimental, Mac only)
+
+**Call mode** lets you design in Figma while you talk in Zoom, Google Meet or any other call. You talk normally and every design request lands in your Figma file. Small talk is ignored
+
+**Mac only.** Call mode runs on Macs with an Apple chip (M1 or newer). It does not work on Windows, Linux or Intel Macs
+
+**Start it.** Open Claude Code in the figma-cli folder and say
+
+> Start call mode
+
+**Already using figma-cli?** Say this instead
+
+> Update figma-cli and start call mode
+
+A Terminal window opens. The first time macOS asks whether Terminal may use your microphone: click Allow
+
+**One-time download of about 650 MB**
+
+Call mode needs a speech model that turns your voice into text on your Mac. That model is why call mode is a much bigger download than figma-cli itself. It is not part of the normal install: the first start of call mode asks before anything is downloaded. To free the space again say "Remove the call mode voice" in Claude Code
+
+**Then just say things like**
+- "Add three pricing cards"
+- "Make the headline bigger"
+- "Open the file Website Redesign"
+- "Create a new file called Call Notes"
+- "Undo that"
+
+**What you need**
+- A Mac with an Apple chip (M1 or newer)
+- Figma connected in Browser Mode
+- Claude Code signed in with your Claude subscription. Call mode uses your plan and never an API key
+- English. Call mode understands English only for now
+
+Your voice is turned into text on your Mac. Only sentences that sound like design requests go to Claude
+
+Call mode is experimental. It can mishear a word or miss a request
+
+---
+
 ## Install as a Claude Code plugin (optional)
 
 Prefer Claude Code's plugin system? This repo is also a **plugin marketplace**, so
@@ -259,45 +298,6 @@ Just say it in plain language. A few examples:
 - "Turn this into a reusable component with Small / Medium / Large variants."
 
 You never memorize commands. Claude knows them , you just describe the outcome.
-
----
-
-## Design by voice in your call (experimental, Mac only)
-
-**Call mode** lets you design in Figma while you talk in Zoom, Google Meet or any other call. You talk normally and every design request lands in your Figma file. Small talk is ignored
-
-**Mac only.** Call mode runs on Macs with an Apple chip (M1 or newer). It does not work on Windows, Linux or Intel Macs
-
-**Start it.** Open Claude Code in the figma-cli folder and say
-
-> Start call mode
-
-**Already using figma-cli?** Say this instead
-
-> Update figma-cli and start call mode
-
-A Terminal window opens. The first time macOS asks whether Terminal may use your microphone: click Allow
-
-**One-time download of about 650 MB**
-
-Call mode needs a speech model that turns your voice into text on your Mac. That model is why call mode is a much bigger download than figma-cli itself. It is not part of the normal install: the first start of call mode asks before anything is downloaded. To free the space again say "Remove the call mode voice" in Claude Code
-
-**Then just say things like**
-- "Add three pricing cards"
-- "Make the headline bigger"
-- "Open the file Website Redesign"
-- "Create a new file called Call Notes"
-- "Undo that"
-
-**What you need**
-- A Mac with an Apple chip (M1 or newer)
-- Figma connected in Browser Mode
-- Claude Code signed in with your Claude subscription. Call mode uses your plan and never an API key
-- English. Call mode understands English only for now
-
-Your voice is turned into text on your Mac. Only sentences that sound like design requests go to Claude
-
-Call mode is experimental. It can mishear a word or miss a request
 
 ---
 
