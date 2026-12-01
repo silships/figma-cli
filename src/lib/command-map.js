@@ -47,6 +47,7 @@ export const COMMAND_MODULES = {
   'analyze-url': ['url-tools'],
   'recreate-url': ['url-tools'],
   recreate: ['url-tools'],
+  'read-url': ['url-tools'],
   'remove-bg': ['url-tools'],
   removebg: ['url-tools'],
   config: ['config'],

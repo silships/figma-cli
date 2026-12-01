@@ -13,6 +13,7 @@ import {
   loadConfig
 } from '../lib/cli-core.js';
 import { removeBackground } from '../lib/remove-bg.js';
+import { withHeadlessPage, OUTLINE_JS } from '../lib/headless-page.js';
 
 // ============ SCREENSHOT URL ============
 
@@ -198,7 +199,36 @@ const { chromium } = require('playwright');
     }
   });
 
-// ============ RECREATE URL (Playwright + Figma) ============
+// ============ READ URL (for agents) ============
+// The page as an agent needs it to rebuild it with render: a compact outline
+// (blocks, headings, copy, buttons, colors, fonts) plus a full-page screenshot
+// to look at. Read in a hidden Chrome, so localhost works and no window opens.
+
+program
+  .command('read-url <url>')
+  .description('Read a web page for rebuilding it: outline of sections, copy, colors and fonts, plus a screenshot')
+  .option('-w, --width <n>', 'Viewport width', '1440')
+  .option('--screenshot <file>', 'Save a full-page screenshot (JPEG) to this file')
+  .action(async (url, options) => {
+    if (!/^[a-z]+:\/\//i.test(url)) url = (/^(localhost|127\.|\d+\.\d+\.\d+\.\d+)/.test(url) ? 'http://' : 'https://') + url;
+    try {
+      const out = await withHeadlessPage(url, { width: +options.width, height: 900, settleMs: 2000 }, async (page) => {
+        const outline = await page.eval(OUTLINE_JS);
+        let shot = null;
+        if (options.screenshot) { writeFileSync(options.screenshot, await page.screenshot()); shot = options.screenshot; }
+        return { outline, shot };
+      });
+      console.log('URL: ' + url);
+      console.log(out.outline);
+      if (out.shot) console.log('\nScreenshot: ' + out.shot + ' (' + options.width + ' wide, read it to see the design)');
+      process.exit(0);
+    } catch (e) {
+      console.error(chalk.red('✗ ' + e.message));
+      process.exit(1);
+    }
+  });
+
+// ============ RECREATE URL (hidden Chrome + Figma) ============
 
 program
   .command('recreate-url <url>')
@@ -210,21 +240,11 @@ program
   .action(async (url, options) => {
     await checkConnection();
 
-    const spinner = ora('Analyzing ' + url + ' with Playwright...').start();
+    const spinner = ora('Analyzing ' + url + '...').start();
 
     try {
-      // Step 1: Analyze with Playwright
-      const analyzeScript = `
-const { chromium } = require('playwright');
-
-(async () => {
-  const browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: { width: ${options.width}, height: ${options.height} } });
-
-  await page.goto(${JSON.stringify(url)}, { waitUntil: 'domcontentloaded', timeout: 60000 });
-  await page.waitForTimeout(3000);
-
-  const data = await page.evaluate(() => {
+      // Step 1: Read the page in a hidden Chrome (no Playwright needed)
+      const extractJs = `(() => {
     const rgbToHex = (rgb) => {
       if (!rgb || rgb === 'rgba(0, 0, 0, 0)') return 'transparent';
       const match = rgb.match(/\\d+/g);
@@ -326,23 +346,8 @@ const { chromium } = require('playwright');
     });
 
     return results;
-  });
-
-  console.log(JSON.stringify(data));
-  await browser.close();
-})();
-`;
-
-      const scriptPath = join(tmpdir(), 'figma-recreate-analyze.js');
-      writeFileSync(scriptPath, analyzeScript);
-
-      const analysisResult = execSync(`node "${scriptPath}"`, {
-        encoding: 'utf8',
-        timeout: 90000,
-        maxBuffer: 10 * 1024 * 1024
-      });
-
-      const data = JSON.parse(analysisResult);
+  })()`;
+      const data = await withHeadlessPage(url, { width: +options.width, height: +options.height, settleMs: 3000 }, (page) => page.eval(extractJs));
       spinner.text = 'Generating Figma code...';
 
       // Step 2: Generate Figma code
@@ -544,8 +549,6 @@ ${[...fonts].map(f => {
       console.log(chalk.gray(`  Frame: "${options.name}" (${options.width}x${options.height})`));
       console.log(chalk.gray(`  Source: ${url}`));
 
-      // Cleanup
-      try { unlinkSync(scriptPath); } catch {}
     } catch (e) {
       spinner.fail('Recreation failed: ' + e.message);
       if (process.env.DEBUG) console.error(e);

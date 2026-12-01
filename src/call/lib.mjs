@@ -63,7 +63,7 @@ export const looksSimple = (t) => t.length < 90 &&
 
 // Whole pages and screens get the strongest model: Sonnet's websites looked
 // generic (Sil, 30.11.2026). Small edits to an existing page stay on Sonnet/Haiku.
-export const looksBig = (t) => /\b(?:web\s?site|webseite|landing\s?page|home\s?page|page for|app screen|screens?\b|dashboard|redesign|onboarding flow|pricing page|portfolio)/i.test(t) &&
+export const looksBig = (t) => /\b(?:web\s?site|webseite|recreate|rebuild|nachbau\w*|localhost|https?:|www\.|\w+\.(?:com|de|io|dev|app)\b|landing\s?page|home\s?page|page for|app screen|screens?\b|dashboard|redesign|onboarding flow|pricing page|portfolio)/i.test(t) &&
   !/\b(?:bigger|smaller|darker|lighter|rename|move|delete|remove|hide|lock|undo|color of|font of)\b/i.test(t);
 
 // ─── File switch by name ───

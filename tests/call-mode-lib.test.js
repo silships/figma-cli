@@ -168,3 +168,11 @@ it('parseRenameFile renames the file, not a layer', () => {
   assert.equal(parseRenameFile('We should rename the file later'), null);
   assert.equal(parseRenameFile('Rename the file'), null);
 });
+
+import { looksBig } from '../src/call/lib.mjs';
+it('rebuilding a website by URL uses the big model', () => {
+  assert.ok(looksBig('Open the URL from the text layer and recreate the design of this website'));
+  assert.ok(looksBig('Recreate localhost 3211 in Figma'));
+  assert.ok(looksBig('Rebuild stripe.com'));
+  assert.ok(!looksBig('Make the button bigger'));
+});

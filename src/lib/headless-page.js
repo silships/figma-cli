@@ -1,0 +1,188 @@
+// Open a web page in a hidden (headless) Chrome and read it over CDP.
+//
+// recreate-url and read-url used to need Playwright, which figma-cli does not
+// install. Every Browser Mode user already has Chrome (or Edge, Brave,
+// Chromium), so we start it headless with a throwaway profile. It never
+// shows a window and never touches the Figma tab in the debug browser.
+import { spawn } from 'child_process';
+import { mkdtempSync, readFileSync, rmSync, existsSync } from 'fs';
+import { join } from 'path';
+import { tmpdir } from 'os';
+import WebSocket from 'ws';
+import { detectBrowser } from '../platform.js';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Minimal CDP session on one page target.
+function session(wsUrl) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(wsUrl, { perMessageDeflate: false, maxPayload: 256 * 1024 * 1024 });
+    let id = 0;
+    const pending = new Map();
+    const listeners = [];
+    ws.on('message', (raw) => {
+      const m = JSON.parse(raw);
+      if (m.id && pending.has(m.id)) {
+        const { res, rej } = pending.get(m.id);
+        pending.delete(m.id);
+        if (m.error) rej(new Error(m.error.message)); else res(m.result);
+      } else if (m.method) listeners.forEach((l) => l(m));
+    });
+    ws.on('error', reject);
+    ws.on('open', () => resolve({
+      send: (method, params = {}) => new Promise((res, rej) => { const i = ++id; pending.set(i, { res, rej }); ws.send(JSON.stringify({ id: i, method, params })); }),
+      on: (fn) => listeners.push(fn),
+      close: () => ws.close(),
+    }));
+  });
+}
+
+// Run fn(page) on `url` loaded at the given viewport. page.eval(expr) returns
+// the value, page.screenshot(opts) returns a Buffer.
+export async function withHeadlessPage(url, { width = 1440, height = 900, settleMs = 1500, timeoutMs = 45000 } = {}, fn) {
+  const browser = detectBrowser();
+  if (!browser) throw new Error('No Chrome, Edge, Brave or Chromium found. Install Google Chrome.');
+  const profile = mkdtempSync(join(tmpdir(), 'figma-cli-headless-'));
+  const proc = spawn(browser.path, [
+    '--headless=new', '--remote-debugging-port=0', '--remote-allow-origins=*',
+    `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check',
+    '--hide-scrollbars', '--mute-audio', `--window-size=${width},${height}`, 'about:blank',
+  ], { stdio: 'ignore' });
+  let s;
+  try {
+    // Chrome writes the port it picked into the profile.
+    const portFile = join(profile, 'DevToolsActivePort');
+    const start = Date.now();
+    while (!existsSync(portFile) || !readFileSync(portFile, 'utf8').includes('\n')) {
+      if (Date.now() - start > 15000) throw new Error(`${browser.name} did not start headless`);
+      await sleep(100);
+    }
+    const port = readFileSync(portFile, 'utf8').split('\n')[0].trim();
+    const pages = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+    const target = pages.find((p) => p.type === 'page');
+    s = await session(target.webSocketDebuggerUrl);
+    await s.send('Page.enable');
+    await s.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+    const loaded = new Promise((res) => s.on((m) => { if (m.method === 'Page.loadEventFired') res(); }));
+    const nav = await s.send('Page.navigate', { url });
+    if (nav.errorText) throw new Error(`Could not open ${url} (${nav.errorText})`);
+    await Promise.race([loaded, sleep(timeoutMs)]);
+    await sleep(settleMs); // fonts, client-side rendering, entry animations
+    const page = {
+      eval: async (expression) => {
+        const r = await s.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+        if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+        return r.result.value;
+      },
+      // Full page, capped so the image stays readable and small.
+      screenshot: async ({ maxHeight = 4000, quality = 70 } = {}) => {
+        const { cssContentSize } = await s.send('Page.getLayoutMetrics');
+        const h = Math.min(Math.ceil(cssContentSize?.height || height), maxHeight);
+        await s.send('Emulation.setDeviceMetricsOverride', { width, height: h, deviceScaleFactor: 1, mobile: false });
+        await sleep(300);
+        const { data } = await s.send('Page.captureScreenshot', { format: 'jpeg', quality, clip: { x: 0, y: 0, width, height: h, scale: 1 } });
+        await s.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+        return Buffer.from(data, 'base64');
+      },
+    };
+    return await fn(page);
+  } finally {
+    try { s?.close(); } catch {}
+    proc.kill();
+    await sleep(200);
+    try { rmSync(profile, { recursive: true, force: true }); } catch {}
+  }
+}
+
+// A compact outline of the page in reading order: the blocks (header, hero,
+// sections, footer) with their background and the headings, text, buttons,
+// inputs and images inside. Enough for an agent to rebuild the page with
+// auto layout; the screenshot shows the look.
+export const OUTLINE_JS = `(() => {
+  // Any CSS color (rgb, oklch, lab, color-mix) to hex via a 1px canvas.
+  const cx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const hexCache = {};
+  const hex = (c) => {
+    if (!c || c === 'transparent') return null;
+    if (c in hexCache) return hexCache[c];
+    cx.clearRect(0, 0, 1, 1); cx.fillStyle = '#000'; cx.fillStyle = c; cx.fillRect(0, 0, 1, 1);
+    const d = cx.getImageData(0, 0, 1, 1).data;
+    return (hexCache[c] = d[3] < 13 ? null : '#' + [d[0], d[1], d[2]].map((x) => x.toString(16).padStart(2, '0')).join(''));
+  };
+  const vis = (el) => { const r = el.getBoundingClientRect(); const cs = getComputedStyle(el);
+    return r.width > 4 && r.height > 4 && cs.visibility !== 'hidden' && cs.display !== 'none' && +cs.opacity > 0.05; };
+  const font = (cs) => cs.fontFamily.split(',')[0].replace(/["']/g, '').trim() + ' ' + cs.fontWeight + ' ' + Math.round(parseFloat(cs.fontSize)) + 'px';
+  const txt = (el) => (el.innerText || '').replace(/\\s+/g, ' ').trim();
+  const fonts = {}, colors = {};
+  const count = (map, k) => { if (k) map[k] = (map[k] || 0) + 1; };
+
+  // Blocks: descend through wrappers that hold a single big child.
+  let root = document.body;
+  for (let i = 0; i < 6; i++) {
+    const kids = [...root.children].filter(vis);
+    if (kids.length !== 1) break;
+    root = kids[0];
+  }
+  // Split blocks taller than two screens into their children, so every
+  // section of a long page gets its own heading in the outline.
+  const big = (el) => el.getBoundingClientRect().height > innerHeight * 2;
+  const kidsOf = (el) => [...el.children].filter((k) => vis(k) && k.getBoundingClientRect().height > 30);
+  let blocks = kidsOf(root);
+  if (!blocks.length) blocks = [root];
+  for (let pass = 0; pass < 8; pass++) {
+    const next = [];
+    let changed = false;
+    for (const b of blocks) { const k = big(b) ? kidsOf(b) : []; if (k.length) { next.push(...k); changed = true; } else next.push(b); }
+    if (!changed) break;
+    blocks = next;
+  }
+  blocks = blocks.filter((b) => getComputedStyle(b).position !== 'fixed' || b.tagName === 'HEADER' || b.tagName === 'NAV');
+
+  const lines = [];
+  const pageBg = hex(getComputedStyle(document.body).backgroundColor) || hex(getComputedStyle(document.documentElement).backgroundColor) || '#ffffff';
+  lines.push('Title: ' + document.title);
+  lines.push('Page: ' + document.documentElement.scrollWidth + 'x' + document.documentElement.scrollHeight + ', background ' + pageBg);
+
+  const SEL = 'h1,h2,h3,h4,h5,h6,p,li,button,a,input,textarea,select,img,svg,label,blockquote,figcaption,td,th,span,div';
+  for (const b of blocks.slice(0, 30)) {
+    const r = b.getBoundingClientRect();
+    const cs = getComputedStyle(b);
+    const bg = hex(cs.backgroundColor);
+    const bgImg = cs.backgroundImage && cs.backgroundImage !== 'none' ? (cs.backgroundImage.includes('gradient') ? ' gradient' : ' image') : '';
+    const lay = cs.display.includes('flex') ? ' flex-' + (cs.flexDirection.startsWith('row') ? 'row' : 'col') : cs.display.includes('grid') ? ' grid ' + cs.gridTemplateColumns.split(' ').length + ' cols' : '';
+    const name = b.tagName.toLowerCase() + (b.id ? '#' + b.id : '') + (typeof b.className === 'string' && b.className ? '.' + b.className.trim().split(/\\s+/)[0].slice(0, 24) : '');
+    lines.push('');
+    lines.push('## ' + name + ' y=' + Math.round(r.top + scrollY) + ' h=' + Math.round(r.height) + (bg ? ' bg ' + bg : '') + bgImg + lay);
+    let n = 0;
+    const seen = new Set();
+    for (const el of b.querySelectorAll(SEL)) {
+      if (n >= 18) { lines.push('  …'); break; }
+      if (!vis(el)) continue;
+      if ([...seen].some((s) => s.contains(el))) continue;
+      const t = el.tagName.toLowerCase();
+      const ecs = getComputedStyle(el);
+      const er = el.getBoundingClientRect();
+      const pos = ' @' + Math.round(er.left) + ',' + Math.round(er.top + scrollY) + ' ' + Math.round(er.width) + 'x' + Math.round(er.height);
+      const isBtn = t === 'button' || el.getAttribute('role') === 'button' || (t === 'a' && (hex(ecs.backgroundColor) || parseFloat(ecs.borderWidth) > 0) && er.height < 80);
+      let line = null;
+      if (/^h[1-6]$/.test(t)) { line = t.toUpperCase() + ' "' + txt(el).slice(0, 160) + '" ' + font(ecs) + ' ' + hex(ecs.color); count(fonts, font(ecs)); }
+      else if (isBtn && txt(el)) { line = 'BUTTON "' + txt(el).slice(0, 60) + '" bg ' + (hex(ecs.backgroundColor) || 'none') + ' text ' + hex(ecs.color) + ' radius ' + Math.round(parseFloat(ecs.borderRadius) || 0) + (parseFloat(ecs.borderWidth) > 0 ? ' border ' + hex(ecs.borderColor) : '') + ' ' + font(ecs); count(colors, hex(ecs.backgroundColor)); }
+      else if (t === 'input' || t === 'textarea' || t === 'select') line = 'INPUT "' + (el.placeholder || el.value || '').slice(0, 60) + '"';
+      else if (t === 'img') { if (er.width >= 24) line = 'IMAGE "' + (el.alt || '').slice(0, 60) + '"'; }
+      else if (t === 'svg') { if (er.width >= 40) line = 'GRAPHIC svg'; else continue; }
+      else if (t === 'a' && txt(el) && txt(el).length < 40) line = 'LINK "' + txt(el) + '" ' + hex(ecs.color);
+      else if (['p', 'li', 'blockquote', 'figcaption', 'label', 'td', 'th'].includes(t) && txt(el)) { line = t.toUpperCase() + ' "' + txt(el).slice(0, 140) + '" ' + font(ecs) + ' ' + hex(ecs.color); count(fonts, font(ecs)); }
+      else if ((t === 'span' || t === 'div') && el.children.length === 0 && txt(el) && txt(el).length > 1) { line = 'TEXT "' + txt(el).slice(0, 160) + '" ' + font(ecs) + ' ' + hex(ecs.color); count(fonts, font(ecs)); }
+      if (!line) continue;
+      seen.add(el);
+      lines.push('  ' + line + pos);
+      n++;
+    }
+  }
+  const top = (m) => Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k]) => k).join(', ');
+  // The summary always survives; a very long page loses its last blocks.
+  const tail = '\\n\\nFonts used most: ' + top(fonts) + '\\nButton colors: ' + top(colors);
+  let body = lines.join('\\n');
+  if (body.length > 22000) body = body.slice(0, 22000).replace(/\\n[^\\n]*$/, '') + '\\n… (page continues, see the screenshot)';
+  return body + tail;
+})()`;
