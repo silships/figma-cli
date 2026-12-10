@@ -75,3 +75,23 @@ test('an unrelated AGENTS.md in a project is left alone', () => {
   assert.equal(ensureRules(d, { home: '/nonexistent-home' }).length, 0);
   assert.equal(readFileSync(join(d, 'AGENTS.md'), 'utf8'), '# Team\n');
 });
+
+// The plugin skill is the only rule set an agent has outside a project folder,
+// so it carries every section of RULES_BODY word for word (#68).
+const sections = (text) => text.split(/^(?=## )/m).slice(1).map(s => s.trimEnd());
+
+test('the plugin skill carries every section of the agent rules', () => {
+  const skill = sections(readFileSync(new URL('../skills/figma-cli/SKILL.md', import.meta.url), 'utf8'));
+  for (const rule of sections(RULES_BODY)) {
+    const title = rule.split('\n')[0];
+    const copy = skill.find(s => s.split('\n')[0] === title);
+    assert.ok(copy, `SKILL.md is missing "${title}": copy it from RULES_BODY in src/lib/agent-rules.js`);
+    if (title === '## Handy commands') {
+      // The skill lists a few more commands, so only the shared lines must match.
+      const lines = copy.split('\n');
+      for (const line of rule.split('\n')) assert.ok(lines.includes(line), `SKILL.md "${title}" is missing: ${line}`);
+    } else {
+      assert.equal(copy, rule, `SKILL.md "${title}" differs from RULES_BODY in src/lib/agent-rules.js`);
+    }
+  }
+});
