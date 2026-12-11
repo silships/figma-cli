@@ -181,6 +181,11 @@ export function generateMinMaxCode(varName, item = {}) {
     .join('\n        ');
 }
 
+// Generated into every render that uses variables: a key that changes as soon
+// as a variable or collection is added, removed or a collection is renamed, so
+// the cached variables never hide a new one. About 1 ms, reading them all 5 ms.
+const VARS_KEY_CODE = "const __varsKey = (await figma.variables.getLocalVariableCollectionsAsync()).map(c => c.id + c.name + c.variableIds.join()).join('|');";
+
 export class FigmaClient {
   constructor() {
     this.ws = null;
@@ -586,7 +591,8 @@ export class FigmaClient {
       // is active, ONLY variables from collections whose name matches the
       // filter make it into the cache — every other token resolves to
       // "missing", which is correct: the caller chose this scope.
-      if (!globalThis.__varsCache || globalThis.__varsCacheFilter !== ${JSON.stringify(colFilter)} ||
+      ${VARS_KEY_CODE}
+      if (!globalThis.__varsCache || globalThis.__varsCacheKey !== __varsKey || globalThis.__varsCacheFilter !== ${JSON.stringify(colFilter)} ||
           Date.now() - (globalThis.__varsCacheTime || 0) > 30000) {
         const [collections, allVars] = await Promise.all([
           figma.variables.getLocalVariableCollectionsAsync(),
@@ -645,6 +651,7 @@ export class FigmaClient {
           }
         }
         globalThis.__varsCacheTime = Date.now();
+        globalThis.__varsCacheKey = __varsKey;
         globalThis.__varsCacheFilter = filter;
       }
       const vars = globalThis.__varsCache;
@@ -2173,7 +2180,8 @@ export class FigmaClient {
     // Variable loading code with caching (only if any vars used)
     const colFilter2 = this.collectionFilter;
     const varLoadCode = usesVars ? `
-        if (!globalThis.__varsCache || globalThis.__varsCacheFilter !== ${JSON.stringify(colFilter2)} ||
+        ${VARS_KEY_CODE}
+        if (!globalThis.__varsCache || globalThis.__varsCacheKey !== __varsKey || globalThis.__varsCacheFilter !== ${JSON.stringify(colFilter2)} ||
             Date.now() - (globalThis.__varsCacheTime || 0) > 30000) {
           const [collections, allVars] = await Promise.all([
             figma.variables.getLocalVariableCollectionsAsync(),
@@ -2221,6 +2229,7 @@ export class FigmaClient {
             }
           }
           globalThis.__varsCacheTime = Date.now();
+          globalThis.__varsCacheKey = __varsKey;
           globalThis.__varsCacheFilter = filter;
         }
         const vars = globalThis.__varsCache;

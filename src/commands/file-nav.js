@@ -5,11 +5,14 @@
 // search for `open`, /design/new plus a rename for `new`. No daemon needed.
 // Files open from the Figma home page inside the web app, because a direct
 // file URL makes figma.com hand the file to the desktop app.
+// The desktop app cannot open tabs over CDP. It gets figma:// links instead.
 import chalk from 'chalk';
 import { program } from '../lib/cli-core.js';
 import { getCdpPort } from '../figma-patch.js';
 import { evalInTab, FIGMA_HOME, TAB_STATE_JS, routeJs, isLoginUrl } from '../lib/browser-mode.js';
-import { rankFiles, fileUrl, findFilesCode, renameFileCode } from '../lib/file-nav.js';
+import { rankFiles, fileUrl, desktopUrl, findFilesCode, renameFileCode } from '../lib/file-nav.js';
+import { cdpOwner } from '../lib/connect-plan.js';
+import { openFigmaLink } from '../platform.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const keyOf = (url) => (String(url || '').match(/figma\.com\/(?:design|file|board|slides|site|make|buzz)\/([A-Za-z0-9]{10,})/) || [])[1] || null;
@@ -26,6 +29,26 @@ async function browserTabs() {
   try { return await tabs(); } catch {
     fail('No debug browser on port ' + getCdpPort() + '. Run "figma-cli connect" first (Browser Mode).');
   }
+}
+
+const isDesktop = async () => cdpOwner(await cdp('/json/version').catch(() => null)) === 'desktop';
+
+async function isLoaded(tab) {
+  const st = await evalInTab(tab.webSocketDebuggerUrl, TAB_STATE_JS);
+  return typeof st === 'string' && st.startsWith('loaded:');
+}
+
+// Open a figma:// link in the desktop app and wait for the tab that test()
+// accepts. Returns the loaded tab or null.
+async function openInDesktop(url, test, waitMs = 40000) {
+  openFigmaLink(url);
+  const start = Date.now();
+  while (Date.now() - start < waitMs) {
+    const t = (await tabs().catch(() => [])).find(test);
+    if (t && await isLoaded(t)) return t;
+    await sleep(400);
+  }
+  return null;
 }
 
 // Wait until tab `id` satisfies test(tab). Returns the tab or null.
@@ -105,6 +128,11 @@ program
       process.exit(0);
     };
     const open = (await tabs()).find((p) => keyOf(p.url) === f.key);
+    if (await isDesktop()) {
+      // The link also brings a file that is already open to the front.
+      if (!await openInDesktop(desktopUrl(f), (p) => keyOf(p.url) === f.key)) fail('The file did not finish loading in the Figma app.');
+      return out(open ? 'switched to' : 'opened');
+    }
     if (open) { await cdp(`/json/activate/${open.id}`).catch(() => {}); return out('switched to'); }
     const home = await openHomeTab();
     await routeAndLoad(home, new URL(fileUrl(f)).pathname);
@@ -117,15 +145,16 @@ program
   .description('Create a new Figma design file in your drafts and open it in the debug browser')
   .option('--json', 'print the result as JSON')
   .action(async (name, options) => {
-    await browserTabs();
-    // Routing to /design/new inside the web app never creates the file:
-    // only a real page load of that URL does.
-    const t = await cdp(`/json/new?${encodeURIComponent('https://www.figma.com/design/new')}`, 'PUT');
-    const tab = await waitTab(t.id, async (p) => {
-      if (!keyOf(p.url)) return false;
-      const st = await evalInTab(p.webSocketDebuggerUrl, TAB_STATE_JS);
-      return typeof st === 'string' && st.startsWith('loaded:');
-    }, 40000);
+    const before = new Set((await browserTabs()).map((p) => keyOf(p.url)));
+    let tab;
+    if (await isDesktop()) {
+      tab = await openInDesktop('figma://file/new', (p) => keyOf(p.url) && !before.has(keyOf(p.url)));
+    } else {
+      // Routing to /design/new inside the web app never creates the file:
+      // only a real page load of that URL does.
+      const t = await cdp(`/json/new?${encodeURIComponent('https://www.figma.com/design/new')}`, 'PUT');
+      tab = await waitTab(t.id, async (p) => keyOf(p.url) && isLoaded(p), 40000);
+    }
     if (!tab) fail('Figma did not create the file (signed out?).');
     const key = keyOf(tab.url);
     let finalName = 'Untitled';

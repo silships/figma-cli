@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
-import { normName, rankFiles, fileUrl, findFilesCode, renameFileCode } from '../src/lib/file-nav.js';
+import { normName, rankFiles, fileUrl, desktopUrl, findFilesCode, renameFileCode } from '../src/lib/file-nav.js';
 
 const files = [
   { key: 'K1', name: 'CLI-Test', editor_type: 'design', source: 'recent' },
@@ -21,6 +21,7 @@ describe('file-nav: find a file by name', () => {
   it('trashed files never match', () => assert.ok(!rankFiles(files, 'Old CLI Test').some((f) => f.key === 'K5')));
   it('unknown names match nothing', () => assert.deepStrictEqual(rankFiles(files, 'xyzqq'), []));
   it('slides files get a slides url', () => assert.strictEqual(fileUrl(files[3]), 'https://www.figma.com/slides/K4'));
+  it('the desktop app gets a figma:// link', () => assert.strictEqual(desktopUrl(files[0]), 'figma://design/K1'));
   it('page code compiles with quotes in the name', () => {
     assert.doesNotThrow(() => new Function(`return ${findFilesCode('Joe\'s "File"')}`));
     assert.doesNotThrow(() => new Function(`return ${renameFileCode('K1', 'Joe\'s "File"')}`));

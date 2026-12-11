@@ -3,7 +3,7 @@
  * Only defines functions for the current platform — no Windows code loaded on Mac, etc.
  */
 
-import { execSync, spawn } from 'child_process';
+import { execSync, execFileSync, spawn } from 'child_process';
 import { existsSync, readdirSync } from 'fs';
 import { join } from 'path';
 
@@ -78,6 +78,13 @@ export function startFigmaApp(figmaPath, port) {
   } else {
     spawn(figmaPath, [`--remote-debugging-port=${port}`], { detached: true, stdio: 'ignore' }).unref();
   }
+}
+
+// Hand a figma:// link to the Figma desktop app.
+export function openFigmaLink(url) {
+  if (PLATFORM === 'darwin') execFileSync('open', [url], { stdio: 'pipe' });
+  else if (PLATFORM === 'win32') execFileSync('rundll32', ['url.dll,FileProtocolHandler', url], { stdio: 'pipe' });
+  else execFileSync('xdg-open', [url], { stdio: 'pipe' });
 }
 
 // --- Browser Mode (drive Figma via CDP in a normal browser) ---

@@ -20,6 +20,11 @@ export function fileUrl(f) {
   return `https://www.figma.com/${PATH[f.editor_type] || 'design'}/${f.key}`;
 }
 
+// The same file as a link for the Figma desktop app.
+export function desktopUrl(f) {
+  return `figma:/${new URL(fileUrl(f)).pathname}`;
+}
+
 // files: [{ key, name, editor_type, source }] with recent files first.
 // Exact name > name starts with the query > name contains it > every query
 // word appears. Ties keep the input order (recent before search). Trashed
