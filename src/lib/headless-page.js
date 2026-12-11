@@ -42,21 +42,29 @@ function session(wsUrl) {
 export async function withHeadlessPage(url, { width = 1440, height = 900, settleMs = 1500, timeoutMs = 45000, bypassCSP = false } = {}, fn) {
   const browser = detectBrowser();
   if (!browser) throw new Error('No Chrome, Edge, Brave or Chromium found. Install Google Chrome.');
-  const profile = mkdtempSync(join(tmpdir(), 'figma-cli-headless-'));
-  const proc = spawn(browser.path, [
-    '--headless=new', '--remote-debugging-port=0', '--remote-allow-origins=*',
-    `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check',
-    '--hide-scrollbars', '--mute-audio', `--window-size=${width},${height}`, 'about:blank',
-  ], { stdio: 'ignore' });
+  // A cold Chrome on a busy machine (CI runners) sometimes needs longer than
+  // usual or dies on start: give it 30 s and one more try with a new profile.
+  let proc, profile, portFile;
+  for (let attempt = 1; ; attempt++) {
+    profile = mkdtempSync(join(tmpdir(), 'figma-cli-headless-'));
+    proc = spawn(browser.path, [
+      '--headless=new', '--remote-debugging-port=0', '--remote-allow-origins=*',
+      `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check',
+      '--hide-scrollbars', '--mute-audio', `--window-size=${width},${height}`, 'about:blank',
+    ], { stdio: 'ignore' });
+    let exited = false;
+    proc.on('exit', () => { exited = true; });
+    // Chrome writes the port it picked into the profile.
+    portFile = join(profile, 'DevToolsActivePort');
+    const start = Date.now();
+    while ((!existsSync(portFile) || !readFileSync(portFile, 'utf8').includes('\n')) && !exited && Date.now() - start < 30000) await sleep(100);
+    if (existsSync(portFile) && readFileSync(portFile, 'utf8').includes('\n')) break;
+    proc.kill();
+    try { rmSync(profile, { recursive: true, force: true }); } catch {}
+    if (attempt === 2) throw new Error(`${browser.name} did not start headless`);
+  }
   let s;
   try {
-    // Chrome writes the port it picked into the profile.
-    const portFile = join(profile, 'DevToolsActivePort');
-    const start = Date.now();
-    while (!existsSync(portFile) || !readFileSync(portFile, 'utf8').includes('\n')) {
-      if (Date.now() - start > 15000) throw new Error(`${browser.name} did not start headless`);
-      await sleep(100);
-    }
     const port = readFileSync(portFile, 'utf8').split('\n')[0].trim();
     const pages = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
     const target = pages.find((p) => p.type === 'page');
