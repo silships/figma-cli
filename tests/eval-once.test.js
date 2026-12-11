@@ -83,7 +83,7 @@ describe('Safe Mode runs eval once', () => {
   it('a failing script runs once and exits 1', async () => {
     reply = (m) => ws.send(JSON.stringify(m.code.includes('MARK_FAIL') ? { type: 'result', id: m.id, error: 'boom' } : { type: 'result', id: m.id, result: 'ok' }));
     const r = await cli('eval', '"MARK_FAIL"');
-    assert.equal(runsOf('MARK_FAIL'), 1);
+    assert.equal(runsOf('MARK_FAIL'), 1, r.out || 'no output');
     assert.equal(r.code, 1, r.out || "no output");
     assert.match(r.out, /boom/);
   });
@@ -93,7 +93,7 @@ describe('Safe Mode runs eval once', () => {
     writeFileSync(f, '"MARK_FAIL_FILE"');
     reply = (m) => ws.send(JSON.stringify(m.code.includes('MARK_FAIL') ? { type: 'result', id: m.id, error: 'boom' } : { type: 'result', id: m.id, result: 'ok' }));
     const r = await cli('run', f);
-    assert.equal(runsOf('MARK_FAIL_FILE'), 1);
+    assert.equal(runsOf('MARK_FAIL_FILE'), 1, r.out || 'no output');
     assert.equal(r.code, 1, r.out || "no output");
   });
 
@@ -103,7 +103,7 @@ describe('Safe Mode runs eval once', () => {
       else ws.send(JSON.stringify({ type: 'result', id: m.id, result: 'ok' }));
     };
     const r = await cli('eval', '"MARK_DROP"');
-    assert.equal(runsOf('MARK_DROP'), 1);
+    assert.equal(runsOf('MARK_DROP'), 1, r.out || 'no output');
     assert.equal(r.code, 1, r.out || "no output");
     assert.match(r.out, /may have run/);
   });
