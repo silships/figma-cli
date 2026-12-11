@@ -182,6 +182,8 @@ Cursor builds it in Figma instantly.
 
 figma-cli talks to Figma in one of three ways. Claude picks one during setup , here's what they mean, so you know what's happening:
 
+**You need edit access to the Figma file.** figma-cli works through Figma's Plugin API and Figma does not provide it in view-only files. That is true for all three modes and also for commands that only read such as `extract`
+
 ### 🌐 Browser Mode , recommended, no Figma app needed
 - Runs Figma in a **normal Chromium browser** (Chrome / Edge / Brave / Chromium) and drives it over the same fast direct connection , **the Figma Desktop app is never patched or modified.**
 - Claude opens a browser window with remote debugging on, in its **own dedicated profile** (your Figma login and everyday browser stay untouched); you open your file there and keep working.

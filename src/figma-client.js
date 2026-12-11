@@ -423,7 +423,8 @@ export class FigmaClient {
       const error = result.result.exceptionDetails;
       // Get the actual error message - Figma puts detailed errors in exception.value
       const errorValue = error.exception?.value || error.exception?.description || error.text || 'Evaluation error';
-      throw new Error(errorValue);
+      // `ran`: Figma executed the code, so the daemon must not send it again.
+      throw Object.assign(new Error(errorValue), { ran: true });
     }
 
     return result.result?.result?.value;

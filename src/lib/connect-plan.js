@@ -47,3 +47,17 @@ export function resolveConnectAction({ cdp, figmaRunning }) {
   if (figmaRunning) return 'needs-quit';
   return 'start-fresh';
 }
+
+/**
+ * Why nothing answers on the debug port, and what to do. A patched Figma still
+ * has no port when it was opened from the Dock, Spotlight or a link: the switch
+ * has to be passed at launch and only `connect --desktop` does that (#45).
+ * @param {{patched: boolean|null, figmaRunning: boolean}} state
+ */
+export function closedPortReason({ patched, figmaRunning }) {
+  const inChrome = 'To work in Google Chrome instead, run: figma-cli connect';
+  if (patched === false) return { reason: 'Figma Desktop is not patched', fix: `Run: figma-cli connect --desktop. ${inChrome}` };
+  if (!figmaRunning) return { reason: 'Figma Desktop is not running', fix: `Run: figma-cli connect --desktop. ${inChrome}` };
+  if (patched) return { reason: 'Figma Desktop was started without the debug port (from the Dock, a search or a link)', fix: 'Quit Figma, then run: figma-cli connect --desktop' };
+  return { reason: 'could not tell whether Figma Desktop is patched', fix: `Quit Figma, then run: figma-cli connect --desktop. ${inChrome}` };
+}

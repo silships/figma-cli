@@ -1,6 +1,6 @@
 // Shared CLI core: daemon plumbing, figma eval helpers, config, program.
 // Extracted from index.js — all command modules import from here.
-import { classifyDaemonError, timeoutMessage } from './timeouts.js';
+import { classifyDaemonError, timeoutMessage, interruptedMessage } from './timeouts.js';
 import { Command } from 'commander';
 import chalk from 'chalk';
 import ora from 'ora';
@@ -424,6 +424,9 @@ async function daemonExec(action, data = {}, timeoutMs = 90000) {
       const m = e.message.match(/\((\d+)s\)/);
       throw new Error(timeoutMessage(m ? Number(m[1]) : timeoutMs / 1000));
     }
+    if (e.cause && classifyDaemonError(e) === 'interrupted') {
+      throw new Error(interruptedMessage('The connection to the figma-cli daemon broke'));
+    }
     throw e;
   }
 }
@@ -770,9 +773,13 @@ function figmaEvalSync(code) {
         throw new Error('Empty response from daemon');
       }
       const data = JSON.parse(result);
-      if (data.error) throw new Error(data.error);
+      if (data.error) throw Object.assign(new Error(data.error), { fromDaemon: true });
       return data.result;
     } catch (e) {
+      // The code reached Figma (it threw, timed out or the window closed): the
+      // direct connection below would run it a second time.
+      if (e.fromDaemon && classifyDaemonError(e) !== 'connection') throw e;
+      if (e.code === 'ETIMEDOUT') throw new Error(timeoutMessage(60));
       // Check if we're in Safe Mode (plugin only) - don't fall through to CDP
       try {
         const healthToken = getDaemonToken();

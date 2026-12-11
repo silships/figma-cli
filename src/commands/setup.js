@@ -11,7 +11,7 @@ import { isPatched, patchFigma, unpatchFigma, getCdpPort } from '../figma-patch.
 import { pickConnectMode, ensureBrowserReady, cleanFileUrl, fontAgentStatus, installFontAgent, FONT_AGENT_INSTALLERS, hasProfile } from '../lib/browser-mode.js';
 import { convert, detectSourceType } from '../code-import/index.js';
 import { resolveConnectAction, cdpOwner } from '../lib/connect-plan.js';
-import { isFigmaAppRunning } from '../platform.js';
+import { isFigmaAppRunning, waitForExit } from '../platform.js';
 import {
   program,
   CONFIG_DIR,
@@ -28,6 +28,14 @@ import {
   startFigma,
   stopDaemon
 } from '../lib/cli-core.js';
+
+// On macOS `open -a Figma --args` drops the arguments while the old process is
+// still closing, so Figma comes back without the debug port. Wait until it is
+// really gone before starting it again (#45).
+async function quitFigma() {
+  killFigma();
+  if (!(await waitForExit())) throw new Error('Figma did not quit. Quit it yourself, then run the command again.');
+}
 
 program
   .name('figma-ds-cli')
@@ -239,8 +247,7 @@ program.action(async () => {
     // Step 3: Start Figma
     console.log(chalk.blue('\nStep 3/3: ') + 'Starting Figma...');
     try {
-      killFigma();
-      await new Promise(r => setTimeout(r, 1000));
+      await quitFigma();
       startFigma();
       console.log(chalk.green('  ✓ Figma started'));
 
@@ -289,8 +296,7 @@ program.action(async () => {
     console.log(chalk.yellow('  ⚠ Figma not connected\n'));
     console.log(chalk.white('  Starting Figma...'));
     try {
-      killFigma();
-      await new Promise(r => setTimeout(r, 500));
+      await quitFigma();
       startFigma();
       console.log(chalk.green('  ✓ Figma started\n'));
 
@@ -399,8 +405,7 @@ program
     // Step 3: Start Figma
     console.log(chalk.blue('\nStep 3/3: ') + 'Starting Figma...');
     try {
-      killFigma();
-      await new Promise(r => setTimeout(r, 1000));
+      await quitFigma();
       startFigma();
       console.log(chalk.green('  ✓ Figma started'));
 
@@ -803,9 +808,12 @@ program
     if (action === 'start-fresh') {
       console.log(chalk.blue('Starting Figma...'));
       try {
-        killFigma();
-        await new Promise(r => setTimeout(r, 500));
-      } catch {}
+        await quitFigma();
+      } catch (e) {
+        console.log(chalk.red('✗ ' + e.message));
+        process.exitCode = 1;
+        return;
+      }
 
       startFigma();
       console.log(chalk.green('✓ Figma started\n'));

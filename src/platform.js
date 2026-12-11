@@ -329,4 +329,14 @@ export function isFigmaAppRunning() {
   } catch { return false; }
 }
 
+// Resolves true once isRunning() is false, false when it still runs at the end.
+export async function waitForExit(isRunning = isFigmaAppRunning, { timeoutMs = 10000, stepMs = 200 } = {}) {
+  const end = Date.now() + timeoutMs;
+  while (isRunning()) {
+    if (Date.now() >= end) return false;
+    await new Promise(r => setTimeout(r, stepMs));
+  }
+  return true;
+}
+
 export const platformName = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' }[PLATFORM] || PLATFORM;

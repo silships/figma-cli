@@ -6,8 +6,9 @@ import { join } from 'path';
 import { tmpdir } from 'os';
 import { existsSync, readFileSync, writeFileSync, unlinkSync } from 'fs';
 import { FigmaClient } from '../figma-client.js';
-import { getFigmaVersion, isFigmaRunning, platformName } from '../platform.js';
-import { getCdpPort } from '../figma-patch.js';
+import { getFigmaVersion, isFigmaRunning, isFigmaAppRunning, platformName } from '../platform.js';
+import { getCdpPort, isPatched } from '../figma-patch.js';
+import { closedPortReason } from '../lib/connect-plan.js';
 import {
   program,
   CONFIG_DIR,
@@ -314,6 +315,7 @@ program
       await maybeAsComponent(result.id);
       if (options.verify) await verifyRendered(result.id);
     } catch (e) {
+      process.exitCode = 1;
       const msg = e.stderr || e.message || String(e);
       // Extract node context from error if available
       const nodeMatch = msg.match(/\[Node: ([^\]]+)\]/);
@@ -432,6 +434,7 @@ program
         console.log(chalk.green('✓ Rendered'));
       }
     } catch (e) {
+      process.exitCode = 1;
       console.log(chalk.red('✗ Batch render failed: ' + (e.stderr || e.message)));
     }
   });
@@ -529,8 +532,9 @@ program
         console.log(chalk.red('✗ Remote debugging port not responding'));
       }
     } catch {
-      console.log(chalk.red(`✗ Remote debugging not available (port ${cdpPort} closed)`));
-      console.log(chalk.gray('  → Run: node src/index.js connect'));
+      const { reason, fix } = closedPortReason({ patched: isPatched(), figmaRunning: isFigmaAppRunning() });
+      console.log(chalk.red(`✗ Remote debugging not available (port ${cdpPort} closed): ${reason}`));
+      console.log(chalk.gray('  → ' + fix));
     }
 
     // 6. Daemon status

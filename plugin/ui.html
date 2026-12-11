@@ -193,7 +193,7 @@
 
         if (msg.action === 'eval') {
           parent.postMessage({
-            pluginMessage: { type: 'eval', id: msg.id, code: msg.code }
+            pluginMessage: { type: 'eval', id: msg.id, code: msg.code, deadline: msg.deadline }
           }, '*');
         }
 

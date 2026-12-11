@@ -21,7 +21,7 @@ import { join, dirname } from 'path';
 import { homedir, tmpdir } from 'os';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { wrapCodeIfNeeded } from './lib/eval-wrap.js';
-import { evalTimeoutMs } from './lib/timeouts.js';
+import { evalTimeoutMs, classifyDaemonError, mayRetryEval, interruptedMessage } from './lib/timeouts.js';
 
 const DAEMON_ROOT = dirname(fileURLToPath(import.meta.url));
 const DAEMON_VERSION = (() => { try { return JSON.parse(readFileSync(join(DAEMON_ROOT, '..', 'package.json'), 'utf8')).version; } catch { return null; } })();
@@ -263,7 +263,10 @@ async function evalViaPlugin(code, retryCount = 0) {
       pluginWs.send(JSON.stringify({
         action: 'eval',
         id: id,
-        code: code
+        code: code,
+        // Figma can be busy with the previous command. Once nobody waits for
+        // this one any more, FigCli drops it instead of running it late.
+        deadline: Date.now() + 25000
       }));
     } catch (sendError) {
       clearTimeout(timeout);
@@ -485,8 +488,14 @@ async function handleRequest(req, res) {
           // the frame before the response errored (a transient CDP hiccup under
           // load, e.g. several heavy files open). Retrying re-runs the render
           // code and silently produces a DUPLICATE frame. Fail fast instead —
-          // a clear error beats a phantom copy. (Reads/eval may still retry.)
+          // a clear error beats a phantom copy.
           if (payload.action === 'render' || payload.action === 'render-batch') break;
+
+          // The same holds for eval as soon as its code may have reached Figma:
+          // an error it threw, a timeout (Figma is busy running it) or a
+          // connection that broke before the answer.
+          const cdpCode = MODE !== 'plugin' && !isPluginConnected() && !error.ran && classifyDaemonError(error) === 'code';
+          if (!cdpCode && !mayRetryEval(error)) break;
 
           // For Safe Mode: wait briefly for potential reconnect
           if (attempt < MAX_RETRIES && MODE === 'plugin') {
@@ -579,7 +588,7 @@ function acceptPluginHello(ws, msg) {
   pluginLastSeen = Date.now();
   if (previous && previous !== ws) {
     console.log('[daemon] FigCli replaced by a newer window');
-    rejectPendingPluginRequests('Plugin replaced by another FigCli window');
+    rejectPendingPluginRequests(interruptedMessage('FigCli was replaced by another window'));
     try {
       previous.send(JSON.stringify({ type: 'replaced', port: PORT, file: pluginInfo.file }));
       previous.close(4002, 'replaced');
@@ -645,7 +654,7 @@ wss.on('connection', (ws) => {
     console.log('[daemon] Plugin disconnected');
     pluginWs = null;
     pluginInfo = { instance: null, file: null };
-    rejectPendingPluginRequests('Plugin disconnected');
+    rejectPendingPluginRequests(interruptedMessage('FigCli disconnected'));
   });
 
   ws.on('error', (error) => {

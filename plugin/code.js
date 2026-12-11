@@ -54,6 +54,12 @@ async function executeCode(code, timeoutMs = 25000) {
 figma.ui.onmessage = async (msg) => {
   // Single eval
   if (msg.type === 'eval') {
+    // Messages queue up while Figma is busy. The CLI has already reported this
+    // one as failed, so running it now would change the file behind its back.
+    if (msg.deadline && Date.now() > msg.deadline) {
+      figma.ui.postMessage({ type: 'result', id: msg.id, error: 'Figma was busy for too long, the command was not run' });
+      return;
+    }
     try {
       const result = await executeCode(msg.code);
       figma.ui.postMessage({ type: 'result', id: msg.id, result: result });

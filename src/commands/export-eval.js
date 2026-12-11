@@ -2,6 +2,7 @@
 import { classifyDaemonError } from '../lib/timeouts.js';
 import chalk from 'chalk';
 import { existsSync, readFileSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
 import { join } from 'path';
 import { HELPERS_SOURCE, RESET_NOTES, READ_NOTES, usesHelpers } from '../lib/figma-helpers.js';
 import {
@@ -13,6 +14,11 @@ import {
   isDaemonRunning,
   unescapeShell
 } from '../lib/cli-core.js';
+
+// Where `verify` saves by default. Windows has no /tmp (#28).
+export function verifyPath(id, platform = process.platform, temp = tmpdir()) {
+  return join(platform === 'win32' ? temp : '/tmp', `figma-verify-${id.replace(/[:;]/g, '-')}.png`);
+}
 
 // ============ EXPORT ============
 
@@ -191,7 +197,7 @@ program
   .description('Take a small screenshot for AI verification (saves PNG to disk by default; --base64 to dump inline)')
   .option('-s, --scale <number>', 'Export scale (default: 0.5 for small size)', '0.5')
   .option('--max <pixels>', 'Max dimension in pixels (default: 2000)', '2000')
-  .option('--save [path]', 'Custom PNG path (default: /tmp/figma-verify-{id}.png — save is the DEFAULT)')
+  .option('--save [path]', 'Custom PNG path (default: figma-verify-{id}.png in /tmp, on Windows in the temp folder — save is the DEFAULT)')
   .option('--base64', 'Dump the base64 PNG to stdout instead of saving (token-heavy — opt-in only)')
   .option('--measure', 'Also return real (unscaled) node + child dimensions so size bugs are caught by measurement, not just the screenshot')
   .action(async (nodeId, options) => {
@@ -280,10 +286,9 @@ program
         ...(result.measure ? { measure: result.measure } : {})
       }));
     } else {
-      const safeId = result.id.replace(/:/g, '-');
       const savePath = typeof options.save === 'string'
         ? options.save
-        : `/tmp/figma-verify-${safeId}.png`;
+        : verifyPath(result.id);
 
       const buffer = Buffer.from(result.base64, 'base64');
       writeFileSync(savePath, buffer);
@@ -340,6 +345,7 @@ program
     if (options.file) {
       if (!existsSync(options.file)) {
         console.log(chalk.red('✗ File not found: ' + options.file));
+        process.exitCode = 1;
         return;
       }
       jsCode = readFileSync(options.file, 'utf8');
@@ -347,6 +353,7 @@ program
 
     if (!jsCode) {
       console.log(chalk.red('✗ No code provided. Use: eval "code" or eval --file /path/to/script.js'));
+      process.exitCode = 1;
       return;
     }
 
@@ -372,6 +379,7 @@ program
         } else {
           // User code error - display directly, don't fall back
           console.log(chalk.red('✗ ' + e.message));
+          process.exitCode = 1;
           return;
         }
       }
@@ -386,6 +394,7 @@ program
       }
     } catch (error) {
       console.log(chalk.red('✗ ' + error.message));
+      process.exitCode = 1;
     }
   });
 
@@ -397,6 +406,7 @@ program
     await checkConnection();
     if (!existsSync(file)) {
       console.log(chalk.red('✗ File not found: ' + file));
+      process.exitCode = 1;
       return;
     }
     const code = readFileSync(file, 'utf8');
@@ -413,6 +423,7 @@ program
       }
     } catch (e) {
       console.log(chalk.red('✗ ' + e.message));
+      process.exitCode = 1;
     }
   });
 
