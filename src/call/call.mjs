@@ -194,7 +194,7 @@ try {
 }
 
 // ─── Follow the open file: the visible Figma tab in the debug browser ───
-const CDP = `http://localhost:${process.env.FIGMA_CDP_PORT || 9222}`;
+const CDP = `http://127.0.0.1:${process.env.FIGMA_CDP_PORT || 9222}`;
 async function visibleFigmaFile() {
   const { default: WebSocket } = await import('ws');
   const pages = (await (await fetch(`${CDP}/json`)).json())

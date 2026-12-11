@@ -311,7 +311,7 @@ function isDaemonRunning(returnDetails = false, force = false) {
     const token = getDaemonToken();
     const tokenHeader = token ? ` -H "X-Daemon-Token: ${token}"` : '';
     // one spawn returns both the body (version, bound file) and the status code
-    const response = execSync(`curl -s -w "\\n%{http_code}"${tokenHeader} http://localhost:${DAEMON_PORT}/health`, {
+    const response = execSync(`curl -s -w "\\n%{http_code}"${tokenHeader} http://127.0.0.1:${DAEMON_PORT}/health`, {
       encoding: 'utf8',
       stdio: 'pipe',
       timeout: 1000
@@ -368,7 +368,7 @@ async function daemonExec(action, data = {}, timeoutMs = 90000) {
   headers['X-Daemon-Token'] = token;
 
   try {
-    const response = await fetch(`http://localhost:${DAEMON_PORT}/exec`, {
+    const response = await fetch(`http://127.0.0.1:${DAEMON_PORT}/exec`, {
       method: 'POST',
       headers,
       body: JSON.stringify({ action, ...data }),
@@ -445,7 +445,7 @@ function daemonHealth() {
   try {
     const token = getDaemonToken();
     const tokenHeader = token ? ` -H "X-Daemon-Token: ${token}"` : '';
-    return JSON.parse(execSync(`curl -s -m 2${tokenHeader} http://localhost:${DAEMON_PORT}/health`, {
+    return JSON.parse(execSync(`curl -s -m 2${tokenHeader} http://127.0.0.1:${DAEMON_PORT}/health`, {
       encoding: 'utf8', stdio: 'pipe', timeout: 3000,
     }));
   } catch {
@@ -457,7 +457,7 @@ function daemonBinding() {
   try {
     const token = getDaemonToken();
     const tokenHeader = token ? ` -H "X-Daemon-Token: ${token}"` : '';
-    const body = execSync(`curl -s${tokenHeader} http://localhost:${DAEMON_PORT}/health`, {
+    const body = execSync(`curl -s${tokenHeader} http://127.0.0.1:${DAEMON_PORT}/health`, {
       encoding: 'utf8', stdio: 'pipe', timeout: 1000,
     });
     const health = JSON.parse(body);
@@ -861,7 +861,7 @@ function figmaUse(args, options = {}) {
   if (args === 'status' || args.startsWith('status')) {
     try {
       const port = getCdpPort();
-      const result = execSync(`curl -s http://localhost:${port}/json`, { encoding: 'utf8', stdio: 'pipe' });
+      const result = execSync(`curl -s http://127.0.0.1:${port}/json`, { encoding: 'utf8', stdio: 'pipe' });
       const pages = JSON.parse(result);
       const figmaPage = pages.find(p => p.url?.includes('figma.com/design') || p.url?.includes('figma.com/file'));
       if (figmaPage) {
@@ -979,7 +979,7 @@ function checkConnectionSync() {
   // Fallback: check CDP directly
   try {
     const port = getCdpPort();
-    execSync(`curl -s http://localhost:${port}/json`, { stdio: 'pipe', timeout: 2000 });
+    execSync(`curl -s http://127.0.0.1:${port}/json`, { stdio: 'pipe', timeout: 2000 });
     return true;
   } catch {
     console.log(chalk.red('\n✗ Not connected to Figma\n'));

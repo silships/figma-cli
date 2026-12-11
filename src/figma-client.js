@@ -220,7 +220,7 @@ export class FigmaClient {
    */
   static async listPages() {
     const port = getCdpPort();
-    const response = await fetch(`http://localhost:${port}/json`);
+    const response = await fetch(`http://127.0.0.1:${port}/json`);
     const pages = await response.json();
     return pages
       .filter(p => p.url && p.url.includes('figma.com'))
@@ -233,7 +233,7 @@ export class FigmaClient {
   static async isConnected() {
     try {
       const port = getCdpPort();
-      const response = await fetch(`http://localhost:${port}/json`);
+      const response = await fetch(`http://127.0.0.1:${port}/json`);
       const pages = await response.json();
       return pages.some(p => p.url && p.url.includes('figma.com'));
     } catch {
@@ -246,7 +246,7 @@ export class FigmaClient {
    */
   async connect(pageTitle = null, { timeoutMs = 15000 } = {}) {
     const port = getCdpPort();
-    const response = await fetch(`http://localhost:${port}/json`);
+    const response = await fetch(`http://127.0.0.1:${port}/json`);
     const pages = await response.json();
 
     // Find design/file pages (not feed, home, etc.)

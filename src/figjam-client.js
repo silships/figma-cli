@@ -23,7 +23,7 @@ export class FigJamClient {
    */
   static async listPages() {
     const port = getCdpPort();
-    const response = await fetch(`http://localhost:${port}/json`);
+    const response = await fetch(`http://127.0.0.1:${port}/json`);
     const pages = await response.json();
     return pages
       .filter(p => p.title.includes('FigJam'))
@@ -35,7 +35,7 @@ export class FigJamClient {
    */
   async connect(pageTitle) {
     const port = getCdpPort();
-    const response = await fetch(`http://localhost:${port}/json`);
+    const response = await fetch(`http://127.0.0.1:${port}/json`);
     const pages = await response.json();
     const page = pages.find(p => p.title.includes(pageTitle) && p.title.includes('FigJam'));
 

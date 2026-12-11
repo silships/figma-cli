@@ -140,3 +140,11 @@ describe('FigCli drops expired work', () => {
     assert.match(readFileSync(fileURLToPath(new URL('../plugin/ui.html', import.meta.url)), 'utf8'), /type: 'eval',[^}]*deadline: msg\.deadline/);
   });
 });
+
+it('reaches the daemon by the address it listens on, not by the name localhost', async () => {
+  const { readFileSync, readdirSync } = await import('node:fs');
+  // The daemon binds 127.0.0.1 only. Where localhost means ::1 first, fetch fails.
+  for (const f of readdirSync(SRC, { recursive: true }).filter((n) => n.endsWith('.js'))) {
+    assert.doesNotMatch(readFileSync(join(SRC, f), 'utf8'), /http:\/\/localhost:\$\{/, f);
+  }
+});
