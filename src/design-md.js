@@ -41,17 +41,15 @@ function stripPx(v) {
  * pipeline expects: `{ color, typography, radius, spacing, shadow, fonts, meta }`.
  */
 function normalizeYamlSpec(spec) {
-  const out = { color: {}, typography: {}, radius: {}, spacing: {}, shadow: {}, meta: {} };
+  const out = { color: {}, typography: {}, radius: {}, spacing: {}, shadow: {}, meta: {}, _skipped: [] };
   // colors (both `colors:` and `color:` are accepted) — map to the SHARED
   // canonical names (same as the prose path) so every collection switches cleanly.
   const colors = spec.colors || spec.color || {};
   const colorRows = [];
   for (const [k, v] of Object.entries(colors)) {
     const hex = typeof v === 'string' ? v : (v && typeof v.value === 'string' ? v.value : null);
-    if (!hex) continue;
-    const role = yamlRole(k);
-    if (!role) continue;                 // skip on-* helpers
-    colorRows.push({ name: k, color: hex, role });
+    if (!hex) { out._skipped.push(`color ${k} (no single value)`); continue; }
+    colorRows.push({ name: k, color: hex, role: yamlRole(k) });
   }
   out.color = assignCanonical(colorRows);
   // typography — figma-cli's importer expects { fontFamily, fontSize, fontWeight, lineHeight, letterSpacing }
@@ -70,13 +68,15 @@ function normalizeYamlSpec(spec) {
   const radii = spec.rounded || spec.radius || spec.radii || {};
   for (const [k, v] of Object.entries(radii)) {
     const n = typeof v === 'number' ? v : stripPx(v);
-    if (typeof n === 'number') out.radius[k] = n;
+    if (Number.isFinite(n)) out.radius[k] = n;
+    else out._skipped.push(`radius ${k} (${v})`);
   }
   // spacing
   const sp = spec.spacing || {};
   for (const [k, v] of Object.entries(sp)) {
     const n = typeof v === 'number' ? v : stripPx(v);
-    if (typeof n === 'number') out.spacing[k] = n;
+    if (Number.isFinite(n)) out.spacing[k] = n;
+    else out._skipped.push(`spacing ${k} (${v})`);
   }
   // shadows — keep as-is, we don't auto-create variables from these yet
   if (spec.shadows) out.shadow = spec.shadows;
@@ -114,10 +114,11 @@ function roleOf(name, desc) {
 }
 
 /** Classify a YAML token by its KEY name (keys are already semantic: primary,
- * ink, canvas, surface-tile-1, …). `on-*` (text-on-color helpers) are skipped. */
+ * ink, canvas, surface-tile-1, …). `on-*` (text on a color) keep their own name:
+ * "on-primary" must not become the next accent. */
 function yamlRole(key) {
   const k = key.toLowerCase();
-  if (/^on-/.test(k)) return null;
+  if (/^on-/.test(k)) return 'other';
   if (/(primary|accent|brand|cta|action|link|focus)/.test(k)) return 'accent';
   if (/(ink|body|text|heading|foreground)/.test(k)) return 'text';
   if (/(canvas|background|page|base)/.test(k)) return 'bg';
@@ -287,6 +288,8 @@ export function summarizeForLLM({ tokens, meta }) {
     if (colors.length > 40) lines.push(`  …and ${colors.length - 40} more — call \`figma-cli var list\` for the full set.`);
   }
   if (types.length) lines.push(`Typography tokens (${types.length}): ${types.join(', ')}`);
+  const spacing = Object.keys(tokens.spacing || {}).filter(k => k !== 'base-unit');
+  if (spacing.length) lines.push(`Spacing tokens (${spacing.length}): ${spacing.join(', ')}`);
   if (radii.length) lines.push(`Radius tokens (${radii.length}): ${radii.join(', ')}`);
   if (shadows.length) lines.push(`Shadow tokens (${shadows.length}): use sparingly — they're long compositions`);
   if (meta.components?.length) {
@@ -335,6 +338,64 @@ export function toTokensImportJson({ tokens }) {
     };
   }
   return out;
+}
+
+/** #RGB, #RRGGBB or #RRGGBBAA → a Figma RGBA, null for anything else. */
+function hexToRgba(value) {
+  let h = /^#?([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(String(value).trim())?.[1];
+  if (!h) return null;
+  if (h.length === 3) h = [...h].map(c => c + c).join('');
+  const at = (i) => parseInt(h.slice(i, i + 2), 16) / 255;
+  return { r: at(0), g: at(2), b: at(4), a: h.length === 8 ? at(6) : 1 };
+}
+
+/**
+ * Plan the variables of a DESIGN.md palette (files without real variable
+ * collections). Returns the eval source plus `skipped`: every token of the file
+ * that does not become a variable, so a partial import never looks complete.
+ * The source returns { created, kept, failed: [{ name, error }] }.
+ */
+export function paletteImport(parsed, collectionName) {
+  const data = toTokensImportJson(parsed);
+  const skipped = [...(parsed.tokens._skipped || [])];
+  const vars = [];
+  for (const [name, { value }] of Object.entries(data.color)) {
+    const rgba = hexToRgba(value);
+    if (rgba) vars.push({ name, type: 'COLOR', value: rgba });
+    else skipped.push(`color ${name} (${typeof value === 'string' ? value : 'not a hex color'})`);
+  }
+  for (const [name, { value }] of Object.entries(data.radius)) vars.push({ name, type: 'FLOAT', value });
+  for (const [name, value] of Object.entries(parsed.tokens.spacing || {})) {
+    if (name === 'base-unit') continue; // a note of `extract`, not a token
+    const num = Number(stripPx(value));
+    if (!Number.isFinite(num)) { skipped.push(`spacing ${name} (${value})`); continue; }
+    // Radii and spacing often share names (sm, md, lg) in one collection.
+    vars.push({ name: vars.some(v => v.name === name) ? `spacing-${name}` : name, type: 'FLOAT', value: num });
+  }
+  const styles = Object.keys(data.typography);
+  if (styles.length) skipped.push(`typography ${styles.join(', ')} (a variable cannot hold a text style, listed below for the agent)`);
+
+  const code = `(async () => {
+  const VARS = ${JSON.stringify(vars)};
+  const collectionName = ${JSON.stringify(collectionName)};
+  const cols = await figma.variables.getLocalVariableCollectionsAsync();
+  const col = cols.find(c => c.name === collectionName) || figma.variables.createVariableCollection(collectionName);
+  const modeId = col.modes[0].modeId;
+  // Only this collection counts: several design systems can share token names.
+  const have = new Set((await figma.variables.getLocalVariablesAsync()).filter(v => v.variableCollectionId === col.id).map(v => v.name));
+  let created = 0, kept = 0;
+  const failed = [];
+  for (const { name, type, value } of VARS) {
+    if (have.has(name)) { kept++; continue; }
+    try {
+      figma.variables.createVariable(name, col, type).setValueForMode(modeId, value);
+      have.add(name);
+      created++;
+    } catch (e) { failed.push({ name, error: e.message }); }
+  }
+  return { created, kept, failed };
+})()`;
+  return { code, skipped, vars };
 }
 
 /**

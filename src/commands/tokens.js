@@ -699,7 +699,7 @@ tokens
 
 tokens
   .command('import-design-md <file>')
-  .description('Import tokens from a DESIGN.md (Figma extraction format with `## 11. Machine-readable tokens` JSON block). Creates color, radius, and typography variables. Also prints a context summary for figmachat.')
+  .description('Import tokens from a DESIGN.md (Figma extraction format with `## 11. Machine-readable tokens` JSON block). Creates color, radius and spacing variables and lists what it could not create. Also prints a context summary for figmachat.')
   .option('-c, --collection <name>', 'Collection name (defaults to the design system name)')
   .option('--print-context', 'Just print the figmachat context summary, do not create variables')
   .action(async (file, options) => {
@@ -719,7 +719,7 @@ tokens
     }
 
     await checkConnection();
-    const { toTokensImportJson, summarizeForLLM, variableImportCode, chunkVariableTokens } = await import('../design-md.js');
+    const { paletteImport, summarizeForLLM, variableImportCode, chunkVariableTokens } = await import('../design-md.js');
 
     // Authoritative path: the file carries real variable collections (from
     // `figma-cli extract`). Recreate them faithfully — names, modes, alias
@@ -779,67 +779,17 @@ tokens
       return;
     }
 
-    const tokensData = toTokensImportJson(parsed);
     const collectionName = options.collection || parsed.meta.source || 'Imported Design System';
-    const colorCount = Object.keys(tokensData.color || {}).length;
-    const radiusCount = Object.keys(tokensData.radius || {}).length;
-    const typoCount = Object.keys(tokensData.typography || {}).length;
-
-    const spinner = ora(`Importing ${colorCount} colors, ${radiusCount} radii, ${typoCount} type styles from ${file}...`).start();
-
-    const code = `(async () => {
-const data = ${JSON.stringify({ ...tokensData.color, _radii: tokensData.radius })};
-const collectionName = ${JSON.stringify(collectionName)};
-
-function hexToRgb(hex) {
-  const r = /^#?([a-f\\d]{2})([a-f\\d]{2})([a-f\\d]{2})$/i.exec(hex);
-  if (!r) return null;
-  return { r: parseInt(r[1], 16) / 255, g: parseInt(r[2], 16) / 255, b: parseInt(r[3], 16) / 255 };
-}
-
-const cols = await figma.variables.getLocalVariableCollectionsAsync();
-let col = cols.find(c => c.name === collectionName);
-if (!col) col = figma.variables.createVariableCollection(collectionName);
-const modeId = col.modes[0].modeId;
-
-const existingVars = await figma.variables.getLocalVariablesAsync();
-let count = 0;
-
-// Colors. Skip-check scoped to the TARGET collection so multiple design
-// systems can coexist with overlapping token names (Airbnb's primary AND
-// Cursor's primary, switchable via "Apply variable mode" in Figma).
-for (const [name, entry] of Object.entries(data)) {
-  if (name === '_radii') continue;
-  const value = entry?.value ?? entry;
-  const rgb = typeof value === 'string' ? hexToRgb(value) : null;
-  if (!rgb) continue;
-  if (existingVars.find(v => v.name === name && v.variableCollectionId === col.id)) continue;
-  try {
-    const v = figma.variables.createVariable(name, col, 'COLOR');
-    v.setValueForMode(modeId, rgb);
-    count++;
-  } catch (e) {}
-}
-// Radii
-if (data._radii) {
-  for (const [name, entry] of Object.entries(data._radii)) {
-    const num = typeof entry === 'object' ? entry.value : entry;
-    if (typeof num !== 'number') continue;
-    if (existingVars.find(v => v.name === name && v.variableCollectionId === col.id)) continue;
+    const { code, skipped, vars } = paletteImport(parsed, collectionName);
+    const spinner = ora(`Importing ${vars.length} tokens from ${file}...`).start();
     try {
-      const v = figma.variables.createVariable(name, col, 'FLOAT');
-      v.setValueForMode(modeId, num);
-      count++;
-    } catch (e) {}
-  }
-}
-
-return 'Imported ' + count + ' tokens into ' + collectionName;
-})()`;
-
-    try {
-      const result = await daemonExec('eval', { code });
-      spinner.succeed(result || 'Tokens imported');
+      const { created, kept, failed } = await daemonExec('eval', { code });
+      spinner.succeed(`Imported ${created} tokens into ${collectionName}` + (kept ? ` (${kept} already there, left as they are)` : ''));
+      const missing = [...failed.map(f => `${f.name} (${f.error})`), ...skipped];
+      if (missing.length) {
+        console.log(chalk.yellow('⚠ Not created as variables:'));
+        missing.forEach(m => console.log(chalk.gray('  ' + m)));
+      }
     } catch (error) {
       spinner.fail('Failed to import tokens');
       console.error(error.message);
