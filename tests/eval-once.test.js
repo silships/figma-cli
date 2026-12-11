@@ -84,7 +84,7 @@ describe('Safe Mode runs eval once', () => {
     reply = (m) => ws.send(JSON.stringify(m.code.includes('MARK_FAIL') ? { type: 'result', id: m.id, error: 'boom' } : { type: 'result', id: m.id, result: 'ok' }));
     const r = await cli('eval', '"MARK_FAIL"');
     assert.equal(runsOf('MARK_FAIL'), 1);
-    assert.equal(r.code, 1);
+    assert.equal(r.code, 1, r.out || "no output");
     assert.match(r.out, /boom/);
   });
 
@@ -94,7 +94,7 @@ describe('Safe Mode runs eval once', () => {
     reply = (m) => ws.send(JSON.stringify(m.code.includes('MARK_FAIL') ? { type: 'result', id: m.id, error: 'boom' } : { type: 'result', id: m.id, result: 'ok' }));
     const r = await cli('run', f);
     assert.equal(runsOf('MARK_FAIL_FILE'), 1);
-    assert.equal(r.code, 1);
+    assert.equal(r.code, 1, r.out || "no output");
   });
 
   it('a window that closes mid-run does not get the code again after it reconnects', async () => {
@@ -104,7 +104,7 @@ describe('Safe Mode runs eval once', () => {
     };
     const r = await cli('eval', '"MARK_DROP"');
     assert.equal(runsOf('MARK_DROP'), 1);
-    assert.equal(r.code, 1);
+    assert.equal(r.code, 1, r.out || "no output");
     assert.match(r.out, /may have run/);
   });
 
