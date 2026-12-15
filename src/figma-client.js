@@ -300,6 +300,7 @@ export class FigmaClient {
         try {
           // Enable Runtime to discover execution contexts (needed for Figma v39+)
           await this.send('Runtime.enable');
+          await this.keepAwake();
           // Right after Figma starts the file is still loading: wait until
           // `figma.root` exists instead of failing or binding to a context
           // that is about to be replaced.
@@ -374,6 +375,19 @@ export class FigmaClient {
       await new Promise(r => setTimeout(r, 250));
     }
     return false;
+  }
+
+  /**
+   * Keep the tab awake while this connection lives. A tab in the background,
+   * under another window or on a sleeping display is throttled: `figma`
+   * disappears and library calls hang without an error. Focus emulation makes
+   * the page count as visible and focused for as long as this session is open,
+   * without bringing the window to the front. Errors are ignored: an older
+   * browser without these methods still works as before.
+   */
+  async keepAwake() {
+    await this.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    await this.send('Page.setWebLifecycleState', { state: 'active' });
   }
 
   send(method, params = {}) {
