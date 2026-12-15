@@ -183,3 +183,16 @@ describe('<Icon> attributes containing slashes', () => {
     assert.deepStrictEqual(c.parseProps("name='arrow/right' color=\"var:color/fg\""), { name: 'arrow/right', color: 'var:color/fg' });
   });
 });
+
+describe('keep the tab awake', () => {
+  it('turns on focus emulation and an active lifecycle on the page session', async () => {
+    const client = new FigmaClient();
+    const sent = [];
+    client.send = async (method, params) => { sent.push([method, params]); return {}; };
+    await client.keepAwake();
+    assert.deepStrictEqual(sent, [
+      ['Emulation.setFocusEmulationEnabled', { enabled: true }],
+      ['Page.setWebLifecycleState', { state: 'active' }],
+    ]);
+  });
+});
