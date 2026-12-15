@@ -382,6 +382,7 @@ node src/index.js sizes --gap 60              # Custom gap
 node src/index.js eval "figma.currentPage.name"
 node src/index.js eval --file /tmp/script.js
 node src/index.js run /tmp/script.js
+node src/index.js eval --file /tmp/sweep.js --timeout 120   # long reads: default 30 s, at most 180
 ```
 
 ## Eval Helpers

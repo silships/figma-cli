@@ -16,6 +16,18 @@ export function evalTimeoutMs(requested) {
   return Math.min(Math.max(n, 1000), MAX_EVAL_TIMEOUT_MS);
 }
 
+// CLI side: `--timeout <seconds>` of eval/run → { timeoutMs } for the daemon
+// (clamped like the daemon clamps it) and the wait of the HTTP call, a little
+// longer, so the daemon's own timeout fires first and names the real budget.
+// No option → null: the daemon's default applies.
+export function evalTimeoutOption(seconds) {
+  if (seconds === undefined || seconds === null) return null;
+  const n = Number(seconds);
+  if (!Number.isFinite(n) || n <= 0) throw new Error(`--timeout takes seconds, got "${seconds}"`);
+  const timeoutMs = evalTimeoutMs(n * 1000);
+  return { timeoutMs, waitMs: timeoutMs + 5000 };
+}
+
 // 'timeout'    — Figma did not answer in time; the code may still finish.
 // 'interrupted' — the connection broke after the code was sent; it may have run.
 // 'connection' — the daemon or Figma could not be reached; nothing ran.
