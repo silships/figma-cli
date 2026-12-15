@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import { existsSync } from 'fs';
-import { evalTimeoutMs, classifyDaemonError, timeoutMessage, EVAL_TIMEOUT_MS, MAX_EVAL_TIMEOUT_MS } from '../src/lib/timeouts.js';
+import { evalTimeoutMs, evalTimeoutOption, classifyDaemonError, timeoutMessage, EVAL_TIMEOUT_MS, MAX_EVAL_TIMEOUT_MS } from '../src/lib/timeouts.js';
 import { daemonExec, DAEMON_TOKEN_FILE } from '../src/lib/cli-core.js';
 
 describe('timeout policy', () => {
@@ -11,6 +11,14 @@ describe('timeout policy', () => {
     assert.strictEqual(evalTimeoutMs(90000), 90000);
     assert.strictEqual(evalTimeoutMs(10), 1000);
     assert.strictEqual(evalTimeoutMs(1e9), MAX_EVAL_TIMEOUT_MS);
+  });
+
+  it('turns --timeout seconds into a clamped daemon budget and a longer wait', () => {
+    assert.strictEqual(evalTimeoutOption(undefined), null);
+    assert.deepStrictEqual(evalTimeoutOption('90'), { timeoutMs: 90000, waitMs: 95000 });
+    assert.deepStrictEqual(evalTimeoutOption(999), { timeoutMs: MAX_EVAL_TIMEOUT_MS, waitMs: MAX_EVAL_TIMEOUT_MS + 5000 });
+    assert.throws(() => evalTimeoutOption('abc'), /--timeout takes seconds/);
+    assert.throws(() => evalTimeoutOption('0'), /--timeout takes seconds/);
   });
 
   it('never classifies a timeout as a connection error (no re-run fallback)', () => {

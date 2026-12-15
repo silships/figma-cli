@@ -1,5 +1,5 @@
 // Commands: export-eval (extracted from index.js)
-import { classifyDaemonError } from '../lib/timeouts.js';
+import { classifyDaemonError, evalTimeoutOption } from '../lib/timeouts.js';
 import chalk from 'chalk';
 import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
@@ -337,7 +337,14 @@ program
   .command('eval [code]')
   .description('Execute JavaScript in Figma plugin context')
   .option('-f, --file <path>', 'Run code from file instead of argument')
+  .option('-t, --timeout <seconds>', 'How long Figma may run it (default 30, at most 180)')
   .action(async (code, options) => {
+    let budget;
+    try { budget = evalTimeoutOption(options.timeout); } catch (e) {
+      console.log(chalk.red('✗ ' + e.message));
+      process.exitCode = 1;
+      return;
+    }
     await checkConnection();
     let jsCode = code ? unescapeShell(code) : code;
 
@@ -361,7 +368,9 @@ program
     if (isDaemonRunning()) {
       try {
         await ensureHelpers(jsCode, c => daemonExec('eval', { code: c }));
-        const result = await daemonExec('eval', { code: jsCode });
+        const result = budget
+          ? await daemonExec('eval', { code: jsCode, timeoutMs: budget.timeoutMs }, budget.waitMs)
+          : await daemonExec('eval', { code: jsCode });
         if (result !== undefined && result !== null) {
           console.log(formatResult(result));
         }
@@ -402,7 +411,14 @@ program
 program
   .command('run <file>')
   .description('Run JavaScript file in Figma (alias for eval --file)')
-  .action(async (file) => {
+  .option('-t, --timeout <seconds>', 'How long Figma may run it (default 30, at most 180)')
+  .action(async (file, options) => {
+    let budget;
+    try { budget = evalTimeoutOption(options.timeout); } catch (e) {
+      console.log(chalk.red('✗ ' + e.message));
+      process.exitCode = 1;
+      return;
+    }
     await checkConnection();
     if (!existsSync(file)) {
       console.log(chalk.red('✗ File not found: ' + file));
@@ -413,7 +429,9 @@ program
     try {
       // Use async daemon path for better performance with long scripts
       if (isDaemonRunning()) {
-        const result = await daemonExec('eval', { code });
+        const result = budget
+          ? await daemonExec('eval', { code, timeoutMs: budget.timeoutMs }, budget.waitMs)
+          : await daemonExec('eval', { code });
         if (result !== undefined) {
           console.log(formatResult(result));
         }
