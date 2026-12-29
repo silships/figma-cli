@@ -8,11 +8,17 @@ import {
   checkConnection,
   daemonExec,
   fastEval,
+  evalText,
   figmaUse,
   getFigmaClient,
   handleEvalError,
   hexToRgb
 } from '../lib/cli-core.js';
+
+function failSpinner(spinner, what, error) {
+  spinner.fail(`${what}: ${error.message.split('\n')[0]}`); // the rest is Figma's own stack
+  process.exitCode = 1;
+}
 
 // ============ COLLECTIONS ============
 
@@ -109,11 +115,10 @@ return 'Created ' + count + ' color variables in ' + ${JSON.stringify(options.co
 })()`;
 
     try {
-      const result = figmaUse(`eval "${code.replace(/"/g, '\\"').replace(/\n/g, ' ')}"`, { silent: true });
+      const result = evalText(code);
       spinner.succeed(result?.trim() || 'Created Tailwind palette');
     } catch (error) {
-      spinner.fail('Failed to create palette');
-      console.error(error.message);
+      failSpinner(spinner, 'Failed to create palette', error);
     }
   });
 
@@ -413,11 +418,10 @@ return 'Created ' + count + ' shadcn color variables in ' + ${JSON.stringify(opt
 })()`;
 
     try {
-      const result = figmaUse(`eval "${code.replace(/"/g, '\\"').replace(/\n/g, ' ')}"`, { silent: true });
+      const result = evalText(code);
       spinner.succeed(result?.trim() || 'Created shadcn primitives (231 colors)');
     } catch (error) {
-      spinner.fail('Failed to create shadcn colors');
-      console.error(error.message);
+      failSpinner(spinner, 'Failed to create shadcn colors', error);
     }
   });
 
@@ -429,9 +433,10 @@ tokens
     await checkConnection();
     const spinner = ora('Creating spacing scale...').start();
 
+    // Figma does not allow "." in variable names, so 0.5 is "0-5"
     const spacings = {
-      '0': 0, '0.5': 2, '1': 4, '1.5': 6, '2': 8, '2.5': 10,
-      '3': 12, '3.5': 14, '4': 16, '5': 20, '6': 24, '7': 28,
+      '0': 0, '0-5': 2, '1': 4, '1-5': 6, '2': 8, '2-5': 10,
+      '3': 12, '3-5': 14, '4': 16, '5': 20, '6': 24, '7': 28,
       '8': 32, '9': 36, '10': 40, '11': 44, '12': 48,
       '14': 56, '16': 64, '20': 80, '24': 96, '28': 112,
       '32': 128, '36': 144, '40': 160, '44': 176, '48': 192
@@ -457,10 +462,10 @@ return 'Created ' + count + ' spacing variables';
 })()`;
 
     try {
-      const result = figmaUse(`eval "${code.replace(/"/g, '\\"').replace(/\n/g, ' ')}"`, { silent: true });
+      const result = evalText(code);
       spinner.succeed(result?.trim() || 'Created spacing scale');
     } catch (error) {
-      spinner.fail('Failed to create spacing scale');
+      failSpinner(spinner, 'Failed to create spacing scale', error);
     }
   });
 
@@ -498,10 +503,10 @@ return 'Created ' + count + ' radius variables';
 `;
 
     try {
-      const result = figmaUse(`eval "${code.replace(/"/g, '\\"').replace(/\n/g, ' ')}"`, { silent: true });
+      const result = evalText(code);
       spinner.succeed(result?.trim() || 'Created border radii');
     } catch (error) {
-      spinner.fail('Failed to create radii');
+      failSpinner(spinner, 'Failed to create radii', error);
     }
   });
 
@@ -581,6 +586,7 @@ const modeId = col.modes[0].modeId;
 const existingVars = await figma.variables.getLocalVariablesAsync();
 const tokens = flattenTokens(data);
 let count = 0;
+const skipped = [];
 
 for (const { name, value, type } of tokens) {
   // Scoped to the target collection — overlapping names across collections OK
@@ -588,26 +594,23 @@ for (const { name, value, type } of tokens) {
   if (!existing) {
     try {
       const figmaType = type === 'COLOR' ? 'COLOR' : type === 'FLOAT' || type === 'NUMBER' ? 'FLOAT' : type === 'BOOLEAN' ? 'BOOLEAN' : 'STRING';
+      const figmaValue = figmaType === 'COLOR' ? hexToRgb(value) : value;
+      if (figmaValue === null) throw new Error('cannot read the value ' + JSON.stringify(value));
       const v = figma.variables.createVariable(name, col, figmaType);
-      let figmaValue = value;
-      if (figmaType === 'COLOR') figmaValue = hexToRgb(value);
-      if (figmaValue !== null) {
-        v.setValueForMode(modeId, figmaValue);
-        count++;
-      }
-    } catch (e) {}
+      v.setValueForMode(modeId, figmaValue);
+      count++;
+    } catch (e) { skipped.push(name + ' (' + e.message + ')'); }
   }
 }
 
-return 'Imported ' + count + ' tokens into ' + collectionName;
+return 'Imported ' + count + ' tokens into ' + collectionName + (skipped.length ? '. Skipped ' + skipped.length + ': ' + skipped.join(', ') : '');
 })()`;
 
     try {
-      const result = figmaUse(`eval "${code.replace(/"/g, '\\"').replace(/\n/g, ' ')}"`, { silent: true });
+      const result = evalText(code);
       spinner.succeed(result?.trim() || 'Tokens imported');
     } catch (error) {
-      spinner.fail('Failed to import tokens');
-      console.error(error.message);
+      failSpinner(spinner, 'Failed to import tokens', error);
     }
   });
 
@@ -878,9 +881,9 @@ for (const [colorName, shades] of Object.entries(colors)) {
 return count;
 })()`;
     try {
-      const result = figmaUse(`eval "${primitivesCode.replace(/"/g, '\\"').replace(/\n/g, ' ')}"`, { silent: true });
+      const result = evalText(primitivesCode);
       spinner.succeed(`Color - Primitives (${result?.trim() || '33'} variables)`);
-    } catch { spinner.fail('Color - Primitives failed'); }
+    } catch (error) { failSpinner(spinner, 'Color - Primitives failed', error); }
 
     // Create Color - Semantic
     spinner = ora('Creating Color - Semantic...').start();
@@ -907,9 +910,9 @@ for (const [name, hex] of Object.entries(colors)) {
 return count;
 })()`;
     try {
-      const result = figmaUse(`eval "${semanticCode.replace(/"/g, '\\"').replace(/\n/g, ' ')}"`, { silent: true });
+      const result = evalText(semanticCode);
       spinner.succeed(`Color - Semantic (${result?.trim() || '13'} variables)`);
-    } catch { spinner.fail('Color - Semantic failed'); }
+    } catch (error) { failSpinner(spinner, 'Color - Semantic failed', error); }
 
     // Create Spacing
     spinner = ora('Creating Spacing...').start();
@@ -932,9 +935,9 @@ for (const [name, value] of Object.entries(spacings)) {
 return count;
 })()`;
     try {
-      const result = figmaUse(`eval "${spacingCode.replace(/"/g, '\\"').replace(/\n/g, ' ')}"`, { silent: true });
+      const result = evalText(spacingCode);
       spinner.succeed(`Spacing (${result?.trim() || '7'} variables)`);
-    } catch { spinner.fail('Spacing failed'); }
+    } catch (error) { failSpinner(spinner, 'Spacing failed', error); }
 
     // Create Typography
     spinner = ora('Creating Typography...').start();
@@ -957,9 +960,9 @@ for (const [name, value] of Object.entries(typography)) {
 return count;
 })()`;
     try {
-      const result = figmaUse(`eval "${typographyCode.replace(/"/g, '\\"').replace(/\n/g, ' ')}"`, { silent: true });
+      const result = evalText(typographyCode);
       spinner.succeed(`Typography (${result?.trim() || '12'} variables)`);
-    } catch { spinner.fail('Typography failed'); }
+    } catch (error) { failSpinner(spinner, 'Typography failed', error); }
 
     // Create Border Radii
     spinner = ora('Creating Border Radii...').start();
@@ -982,9 +985,9 @@ for (const [name, value] of Object.entries(radii)) {
 return count;
 })()`;
     try {
-      const result = figmaUse(`eval "${radiiCode.replace(/"/g, '\\"').replace(/\n/g, ' ')}"`, { silent: true });
+      const result = evalText(radiiCode);
       spinner.succeed(`Border Radii (${result?.trim() || '6'} variables)`);
-    } catch { spinner.fail('Border Radii failed'); }
+    } catch (error) { failSpinner(spinner, 'Border Radii failed', error); }
 
     // Small delay to let spinner render
     await new Promise(r => setTimeout(r, 100));
@@ -1036,9 +1039,9 @@ figma.currentPage.children.forEach(n => {
 removed
 `;
     try {
-      const removed = figmaUse(`eval "${cleanupCode.replace(/"/g, '\\"').replace(/\n/g, ' ')}"`, { silent: true });
+      const removed = evalText(cleanupCode);
       spinner.succeed(`Cleaned up ${removed?.trim() || '0'} old elements`);
-    } catch { spinner.succeed('Ready'); }
+    } catch (error) { spinner.warn('Could not clean up old elements: ' + error.message); }
 
     // Step 1: Create frames using JSX render (handles fonts)
     spinner = ora('Creating frames...').start();
@@ -1060,7 +1063,7 @@ removed
         await client.render(jsx);
       }
       spinner.succeed('9 frames created');
-    } catch (e) { spinner.fail('Frame creation failed: ' + e.message); }
+    } catch (error) { failSpinner(spinner, 'Frame creation failed', error); return; }
 
     // Step 2: Convert to components one by one with positioning
     spinner = ora('Converting to components...').start();
@@ -1077,7 +1080,7 @@ removed
       { name: 'Badge / Error', row: 1, width: 50, varFill: 'feedback/error-muted' }
     ];
 
-    let row0X = 0, row1X = 0;
+    let row0X = 0, row1X = 0, converted = 0;
     const gap = 32;
 
     for (const comp of componentOrder) {
@@ -1106,10 +1109,17 @@ if (f) {
 }
 `;
       try {
-        figmaUse(`eval "${convertSingle.replace(/"/g, '\\"').replace(/\n/g, ' ')}"`, { silent: true });
+        evalText(convertSingle);
         if (comp.row === 0) row0X += comp.width + gap;
         else row1X += comp.width + 24;
-      } catch {}
+        converted++;
+      } catch (error) {
+        failSpinner(spinner, `${comp.name}: could not convert to a component`, error);
+      }
+    }
+    if (converted < componentOrder.length) {
+      console.error(chalk.red(`✗ Only ${converted} of ${componentOrder.length} components were created`));
+      return;
     }
     spinner.succeed('9 components with variables');
 
@@ -1165,10 +1175,11 @@ return 'Created ' + type.toLowerCase() + ' token: ${name}';
 })()`;
 
     try {
-      const result = figmaUse(`eval "${code.replace(/"/g, '\\"').replace(/\n/g, ' ')}"`, { silent: true });
+      const result = evalText(code);
       console.log(chalk.green(result?.trim() || `✓ Created token: ${name}`));
     } catch (error) {
-      console.log(chalk.red(`✗ Failed to create token: ${name}`));
+      console.error(chalk.red(`✗ Failed to create token ${name}: ${error.message}`));
+      process.exitCode = 1;
     }
   });
 

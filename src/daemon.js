@@ -90,12 +90,17 @@ const TOKEN_FILE = join(homedir(), '.figma-ds-cli', `.daemon-token${FILE_SUFFIX}
 const PID_FILE = join(homedir(), `.figma-cli-daemon${FILE_SUFFIX}.pid`);
 let SESSION_TOKEN = null;
 
-try {
-  SESSION_TOKEN = readFileSync(TOKEN_FILE, 'utf8').trim();
-  console.log('[daemon] Session token loaded');
-} catch {
-  console.error('[daemon] WARNING: No session token found. Daemon will reject all requests.');
+function loadSessionToken() {
+  try {
+    SESSION_TOKEN = readFileSync(TOKEN_FILE, 'utf8').trim() || null;
+  } catch {
+    SESSION_TOKEN = null;
+  }
 }
+
+loadSessionToken();
+if (SESSION_TOKEN) console.log('[daemon] Session token loaded');
+else console.error('[daemon] WARNING: No session token found. Daemon will reject all requests.');
 
 /**
  * Validate request authentication and origin
@@ -109,7 +114,11 @@ function validateRequest(req) {
   }
 
   // Layer 2: Session token (blocks unauthorized local processes)
+  // A CLI that took this daemon for dead has written a new token before finding
+  // the port occupied. The file (mode 600) is the source of truth, so re-read it
+  // on a mismatch instead of rejecting every request until someone restarts us.
   const token = req.headers['x-daemon-token'];
+  if (token !== SESSION_TOKEN) loadSessionToken();
   if (!SESSION_TOKEN) {
     return 'No session token configured';
   }

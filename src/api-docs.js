@@ -326,10 +326,11 @@ export function gap() {
     console.error('✗ docs not installed. Run: figma-cli api setup');
     process.exit(1);
   }
-  // Read figma-cli's main entry and check which Figma API names appear used vs. defined
-  const indexJs = fs.readFileSync(path.join(__dirname, 'index.js'), 'utf-8');
-  const clientJs = fs.readFileSync(path.join(__dirname, 'figma-client.js'), 'utf-8');
-  const usage = indexJs + clientJs;
+  // Which Figma API names appear anywhere in figma-cli's own source
+  const usage = fs.readdirSync(__dirname, { recursive: true })
+    .filter(f => f.endsWith('.js'))
+    .map(f => fs.readFileSync(path.join(__dirname, f), 'utf-8'))
+    .join('\n');
 
   const interesting = all.filter(i => {
     const n = i.name;

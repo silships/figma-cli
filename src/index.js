@@ -13,7 +13,7 @@
 // Anything unrecognised — --help, an unknown command, no arguments — falls back
 // to loading everything, so help output and "did you mean" suggestions stay
 // complete. Correctness first, speed only on the path we can be sure about.
-import { program } from './lib/cli-core.js';
+import { closeFigmaClient, program } from './lib/cli-core.js';
 import { ALL, COMMAND_MODULES } from './lib/command-map.js';
 import { runUpdateCheck } from './lib/update-check.js';
 
@@ -33,4 +33,12 @@ await load(invoked ? COMMAND_MODULES[invoked] : ALL);
 // detached process at most once a day. See lib/update-check.js.
 runUpdateCheck();
 
-program.parse();
+try {
+  await program.parseAsync();
+} catch (e) {
+  console.error('✗ ' + e.message);
+  if (process.env.FIGMA_CLI_DEBUG) console.error(e.stack);
+  process.exit(1);
+}
+// An open socket would keep the finished command from exiting.
+closeFigmaClient();

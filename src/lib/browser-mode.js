@@ -16,11 +16,14 @@ export const FONT_AGENT_PORT = 44950;
 
 // Which mode a bare `figma-cli connect` uses. Browser Mode is the default.
 // Someone who already connected the Figma Desktop app (Yolo) keeps it, so an
-// update never swaps their Figma app for a Chrome window.
+// update never swaps their Figma app for a Chrome window. An explicit choice
+// (`figma-cli config set connectMode desktop`) wins over what was used last.
+const CONNECT_MODES = { desktop: 'yolo', browser: 'browser', safe: 'safe' };
 export function pickConnectMode(options = {}, config = {}) {
   if (options.safe) return 'safe';
   if (options.desktop || options.yolo) return 'yolo';
   if (options.browser) return 'browser';
+  if (CONNECT_MODES[config.connectMode]) return CONNECT_MODES[config.connectMode];
   if (config.patched && !config.browser) return 'yolo';
   return 'browser';
 }

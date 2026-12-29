@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
-import { FigmaClient, LAYOUT_WARN_PRELUDE } from '../src/figma-client.js';
+import { FigmaClient } from '../src/figma-client.js';
+import { LAYOUT_WARN_PRELUDE } from '../src/render/jsx-renderer.js';
 
 /**
  * The most destructive auto-layout failure: a child set to FILL an axis its

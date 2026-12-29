@@ -10,7 +10,8 @@ import {
   checkConnection,
   daemonExec,
   fastEval,
-  figmaUse,
+  evalText,
+  figmaEvalSync,
   loadConfig
 } from '../lib/cli-core.js';
 import { removeBackground } from '../lib/remove-bg.js';
@@ -89,7 +90,7 @@ program
 })()
 `;
 
-      const result = figmaUse(`eval "${code.replace(/"/g, '\\"').replace(/\n/g, ' ')}"`, { silent: true });
+      const result = evalText(code);
       spinner.succeed('Screenshot imported into Figma');
       if (result) console.log(chalk.gray(result.trim()));
 
@@ -327,63 +328,32 @@ program
     try {
       const tempInput = join(tmpdir(), 'figma-cli-removebg-input.png');
 
-      // Export selected node as PNG
-      let exportCmd = 'export png --scale 2 --output "' + tempInput + '"';
-      if (nodeId) exportCmd += ' --node "' + nodeId + '"';
-      const exportResult = figmaUse(exportCmd, { silent: true });
-
-      if (!existsSync(tempInput)) {
-        throw new Error('Export failed. Select an image or frame first.');
-      }
+      const target = nodeId
+        ? `await figma.getNodeByIdAsync(${JSON.stringify(nodeId)})`
+        : 'figma.currentPage.selection[0]';
+      const exported = figmaEvalSync(`(async () => {
+        const node = ${target};
+        if (!node) throw new Error('Select an image or frame first');
+        const bytes = await node.exportAsync({ format: 'PNG', constraint: { type: 'SCALE', value: 2 } });
+        return figma.base64Encode(bytes);
+      })()`);
 
       spinner.text = 'Removing background via Leonardo.Ai...';
-
-      // Read image and send it to Leonardo.Ai
-      const imageBuffer = readFileSync(tempInput);
-      const resultBuffer = await removeBackground(imageBuffer, apiKey);
-
-      // Get result as base64
-      const resultBase64 = resultBuffer.toString('base64');
-      const dataUrl = 'data:image/png;base64,' + resultBase64;
+      const resultBuffer = await removeBackground(Buffer.from(exported, 'base64'), apiKey);
 
       spinner.text = 'Updating image in Figma...';
-
-      // Replace the selected node's fill with the new image
-      const code = `
-(async () => {
-  try {
-    const node = figma.currentPage.selection[0];
-    if (!node) return 'Error: No node selected';
-
-    // Create new image from base64
-    const image = await figma.createImageAsync("${dataUrl}");
-
-    // Replace fills with new image
-    if ('fills' in node) {
-      node.fills = [{ type: 'IMAGE', scaleMode: 'FILL', imageHash: image.hash }];
-      return 'Background removed from ' + node.name;
-    } else {
-      return 'Error: Selected node cannot have image fills';
-    }
-  } catch (e) {
-    return 'Error: ' + e.message;
-  }
-})()
-`;
-
-      const result = figmaUse(`eval "${code.replace(/"/g, '\\"').replace(/\n/g, ' ')}"`, { silent: true });
-
-      if (result && result.includes('Error:')) {
-        spinner.fail(result.trim());
-      } else {
-        spinner.succeed('Background removed!');
-        if (result) console.log(chalk.gray(result.trim()));
-      }
-
-      // Cleanup
-      try { unlinkSync(tempInput); } catch {}
+      const name = evalText(`(async () => {
+        const node = ${target};
+        if (!node) throw new Error('The node is gone');
+        if (!('fills' in node)) throw new Error('This node cannot have an image fill');
+        const image = figma.createImage(figma.base64Decode(${JSON.stringify(resultBuffer.toString('base64'))}));
+        node.fills = [{ type: 'IMAGE', scaleMode: 'FILL', imageHash: image.hash }];
+        return node.name;
+      })()`);
+      spinner.succeed('Background removed from ' + name);
     } catch (e) {
       spinner.fail('Failed: ' + e.message);
+      process.exitCode = 1;
     }
   });
 

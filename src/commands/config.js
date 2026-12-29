@@ -4,7 +4,7 @@ import {
   program,
   checkConnection,
   daemonExec,
-  figmaUse,
+  evalAndPrint,
   generateFillCode,
   generateStrokeCode,
   isVarRef,
@@ -224,7 +224,7 @@ else if (sel.length === 1) {
   'Component created from ' + sel.length + ' elements: ' + comp.name;
 }
 `;
-    figmaUse(`eval "${code.replace(/"/g, '\\"').replace(/\n/g, ' ')}"`, { silent: false });
+    evalAndPrint(code);
   });
 
 create
@@ -243,7 +243,7 @@ else {
   'Grouped ' + sel.length + ' elements';
 }
 `;
-    figmaUse(`eval "${code.replace(/"/g, '\\"').replace(/\n/g, ' ')}"`, { silent: false });
+    evalAndPrint(code);
   });
 
 create

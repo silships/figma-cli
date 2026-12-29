@@ -110,31 +110,6 @@ describe('parseProps', () => {
   });
 });
 
-// ----------------------------------------------------------------
-// extractContent
-// ----------------------------------------------------------------
-describe('extractContent', () => {
-  it('extracts simple content', () => {
-    const inner = client.extractContent('<Text>Hello</Text></Frame>', 'Frame');
-    assert.strictEqual(inner, '<Text>Hello</Text>');
-  });
-
-  it('handles nested same-named tags', () => {
-    const str = '<Frame bg="#fff"><Text>In</Text></Frame></Frame>';
-    const inner = client.extractContent(str, 'Frame');
-    assert.strictEqual(inner, '<Frame bg="#fff"><Text>In</Text></Frame>');
-  });
-
-  it('skips self-closing tags without changing depth', () => {
-    const str = '<Frame w={10} /><Text>x</Text></Frame>';
-    const inner = client.extractContent(str, 'Frame');
-    assert.strictEqual(inner, '<Frame w={10} /><Text>x</Text>');
-  });
-
-  it('returns whole string when no closing tag found', () => {
-    assert.strictEqual(client.extractContent('no closing tag', 'Frame'), 'no closing tag');
-  });
-});
 
 // ----------------------------------------------------------------
 // parseGradient
