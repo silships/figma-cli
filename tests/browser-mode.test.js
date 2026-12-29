@@ -124,3 +124,12 @@ test('pickConnectMode — Browser is the default, flags win, Desktop users keep 
   assert.equal(pickConnectMode({ yolo: true }, {}), 'yolo');
   assert.equal(pickConnectMode({ safe: true }, { browser: true }), 'safe');
 });
+
+// ---------- pickConnectMode ----------
+
+test('config connectMode is the default for a bare connect, a flag still wins', async () => {
+  const { pickConnectMode } = await import('../src/lib/browser-mode.js');
+  assert.equal(pickConnectMode({}, { connectMode: 'desktop', browser: true }), 'yolo');
+  assert.equal(pickConnectMode({ browser: true }, { connectMode: 'desktop' }), 'browser');
+  assert.equal(pickConnectMode({}, { connectMode: 'typo' }), 'browser');
+});

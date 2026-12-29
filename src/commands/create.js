@@ -5,7 +5,7 @@ import {
   program,
   checkConnection,
   daemonExec,
-  figmaUse,
+  evalText,
   generateFillCode,
   getVarName,
   isVarRef,
@@ -201,7 +201,7 @@ create
 `;
 
     try {
-      const result = figmaUse(`eval "${code.replace(/"/g, '\\"').replace(/\n/g, ' ')}"`, { silent: true });
+      const result = evalText(code);
       spinner.succeed('Image created from URL');
       if (result) console.log(chalk.gray(result.trim()));
     } catch (e) {

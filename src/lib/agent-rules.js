@@ -33,6 +33,16 @@ Figma there and open a design file. I connect by myself as soon as it is open."
 3. **Never delete the user's existing nodes.**
 4. After creating, **verify**: \`figma-cli verify "<id>" --measure\` (returns a
    screenshot + real w/h so you catch size bugs by numbers, not by eye).
+5. **Build with auto-layout unless the user asks for something else.** Every
+   container gets \`flex="row|col"\` with \`gap\` and \`p\`. No \`flex="none"\`, no x/y
+   placement and no empty spacer frames; \`position="absolute"\` only for real
+   overlays such as a badge on a corner. The same goes for changes made in \`eval\`.
+6. **Spacing follows a 4px scale** (4, 8, 12, 16, 20, 24, 32, 40, 48, 64) unless the
+   user asks for something else. The file's own spacing variables come first (read
+   them before building). Siblings on the same level get the same gap.
+7. **Type sizes are whole even numbers** (12, 14, 16, 18, 20, 24, 28, 32 …), line
+   heights multiples of 4. Never 12.5 or 13, unless the user or a text style of the
+   file says so. Snap values measured from a screenshot or website to the scale.
 
 Every command you need for everyday work is on this page. Only run
 \`figma-cli <command> --help\` when a task needs a command not listed here.

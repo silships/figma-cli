@@ -398,7 +398,7 @@ async function tryOpenFile(text) {
 //
 // The agent runs in its own folder OUTSIDE the home folder. Claude Code loads
 // every CLAUDE.md from the working folder upwards, so inside ~/ it would read
-// the user's private ~/CLAUDE.md plus the 44 KB repo CLAUDE.md. Here it only
+// the user's private ~/CLAUDE.md plus the repo CLAUDE.md. Here it only
 // gets the lean figma-cli agent rules (src/lib/agent-rules.js) and the call
 // mode rules below: less usage per command, and nothing private in the prompt.
 const CLI_ENTRY = resolve(REPO, 'src/index.js');

@@ -651,7 +651,9 @@ plugins
 // Load installed plugin commands
 try {
   loadPlugins(program, { daemonExec, checkConnection, getDaemonToken });
-} catch {}
+} catch (e) {
+  console.error(chalk.yellow('⚠ Installed plugins could not be loaded: ' + e.message));
+}
 
 // === API docs (offline Figma Plugin API reference) ===
 const apiCmd = program

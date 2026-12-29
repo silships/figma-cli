@@ -8,6 +8,7 @@ import {
   daemonExec,
   fastEval,
   figmaEvalSync,
+  evalAndPrint,
   figmaUse,
   handleEvalError,
   hexToRgb
@@ -62,7 +63,7 @@ v.setValueForMode(modeId, figmaValue);
 ` : ''}
 return 'Created ${type.toLowerCase()} variable: ${name}';
 })()`;
-    figmaUse(`eval "${code.replace(/"/g, '\\"').replace(/\n/g, ' ')}"`, { silent: false });
+    evalAndPrint(code);
   });
 
 variables

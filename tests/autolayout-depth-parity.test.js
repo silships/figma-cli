@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
-import { FigmaClient, resolveAlign, generateMinMaxCode, DEFAULT_FLEX } from '../src/figma-client.js';
+import { FigmaClient } from '../src/figma-client.js';
+import { resolveAlign, generateMinMaxCode, DEFAULT_FLEX } from '../src/render/jsx-renderer.js';
 
 /**
  * The recurring "auto-layout is behaving weirdly" reports all traced back to

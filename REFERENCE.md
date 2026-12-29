@@ -196,7 +196,7 @@ node src/index.js slot add "slot-id" --text "Hello"  # Add text
 ## Export
 
 ```bash
-node src/index.js export css                   # Variables as CSS
+node src/index.js export css                   # Variables as CSS: default mode in :root, others in [data-theme], Dark also .dark
 node src/index.js export tailwind              # Tailwind config
 node src/index.js export screenshot -o out.png # Screenshot (selection or page)
 node src/index.js export screenshot -s 2 -f png # 2x scale PNG
@@ -316,6 +316,7 @@ Shape types: `ROUNDED_RECTANGLE`, `RECTANGLE`, `ELLIPSE`, `DIAMOND`, `TRIANGLE_U
 node src/index.js connect                  # Connect (Browser Mode, Google Chrome)
 node src/index.js connect --desktop        # Connect (Yolo Mode, Figma Desktop app)
 node src/index.js connect --safe           # Connect (Safe Mode, plugin)
+node src/index.js config set connectMode desktop   # What a bare `connect` opens: desktop, browser or safe
 node src/index.js daemon status            # Check daemon status
 node src/index.js daemon status --debug    # Detailed token & connection info
 node src/index.js daemon diagnose          # Full diagnostic (troubleshooting)
@@ -426,7 +427,11 @@ Frame names must be `prop=value, prop=value` with the same properties on every
 frame; the command validates names before touching the file.
 
 
-**Elements:** `<Frame>`, `<Rectangle>`, `<Ellipse>`, `<Text>`, `<Line>`, `<Image>`, `<SVG>`, `<Icon>`
+**Elements:** `<Frame>`, `<Rectangle>`, `<Ellipse>`, `<Text>`, `<Line>`, `<Image>`, `<Icon>`, `<Slot>`, `<Instance>`
+
+Anything else (`<Button>`, text directly in a `<Frame>`, an unclosed tag) stops the
+render with the line number. `<Line w={200} stroke="#ddd" strokeWidth={1} />` is
+horizontal; with only `h` it is vertical. `{/* comments */}` are ignored.
 
 **Size:** `w={320} h={200}`, `w="fill"`, `minW={100} maxW={500}`
 

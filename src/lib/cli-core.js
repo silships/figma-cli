@@ -1,12 +1,13 @@
 // Shared CLI core: daemon plumbing, figma eval helpers, config, program.
 // Extracted from index.js — all command modules import from here.
 import { classifyDaemonError, timeoutMessage, interruptedMessage } from './timeouts.js';
+import { parseJsxSource } from './jsx-parse.js';
 import { Command } from 'commander';
 import chalk from 'chalk';
 import ora from 'ora';
 import { execSync, spawn } from 'child_process';
 import { randomBytes } from 'crypto';
-import { existsSync, readFileSync, writeFileSync, mkdirSync, unlinkSync } from 'fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, unlinkSync, rmSync } from 'fs';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { dirname, join } from 'path';
 import { createInterface } from 'readline';
@@ -56,78 +57,26 @@ function unescapeShell(str) {
  *    bag". Callers who really want the wrapper can pass --keep-wrapper.
  */
 function detectWrapperSplit(jsx) {
-  const text = jsx.trim();
-  const outerMatch = text.match(/^<Frame\b([^>]*)>([\s\S]*)<\/Frame>\s*$/);
-  if (!outerMatch) return null;
-  const outerAttrs = outerMatch[1];
-  const inner = outerMatch[2];
-  const flexMatch = outerAttrs.match(/flex\s*=\s*["']?(row|col|column|vertical|horizontal)["']?/);
-  if (!flexMatch) return null;
+  let roots;
+  // Unreadable JSX is not ours to report: rendering it throws the real error.
+  try { roots = parseJsxSource(jsx); } catch { return null; }
+  if (roots.length !== 1 || roots[0].tag !== 'Frame') return null;
+  const [{ props: outer, children: nodes }] = roots;
+  if (!/^(row|col|column|vertical|horizontal)$/.test(outer.flex || '')) return null;
   // CRITICAL: only split when the outer is PURE layout. If the outer carries
   // any visual property (bg, fill, stroke, rounded, shadow, blur, image), it's
   // a real composite component (Card, Modal, Banner…) and splitting destroys
   // the design. Layout-only attrs like gap, padding, justify, items are fine.
-  const visualAttrs = /\b(bg|fill|stroke|rounded|radius|shadow|innerShadow|blur|bgBlur|image)\s*=/;
-  if (visualAttrs.test(outerAttrs)) return null;
-  const direction = /col|vertical|column/.test(flexMatch[1]) ? 'col' : 'row';
-  // Walk inner with depth tracking, capture every depth-1 element
-  const children = [];
-  let depth = 0;
-  let chunkStart = -1;
-  let i = 0;
-  let nonFrameChildSeen = false;
-  while (i < inner.length) {
-    if (inner[i] === '<' && inner[i + 1] !== '/') {
-      // Identify tag name
-      const tagMatch = inner.slice(i).match(/^<([A-Za-z][A-Za-z0-9]*)\b/);
-      if (!tagMatch) { i++; continue; }
-      const tagName = tagMatch[1];
-      if (depth === 0) {
-        if (tagName !== 'Frame') { nonFrameChildSeen = true; return null; }
-        chunkStart = i;
-      }
-      // Self-closing tag like <Icon ... />
-      const selfClose = inner.slice(i).match(/^<[A-Za-z][^>]*\/>/);
-      if (selfClose) {
-        if (depth === 0) {
-          // Self-closing direct child — only allowed if it's a Frame
-          if (tagName !== 'Frame') { nonFrameChildSeen = true; return null; }
-          children.push(selfClose[0]);
-          chunkStart = -1;
-        }
-        i += selfClose[0].length;
-        continue;
-      }
-      // Regular opening tag
-      const open = inner.slice(i).match(/^<[A-Za-z][^>]*>/);
-      if (!open) { i++; continue; }
-      depth++;
-      i += open[0].length;
-      continue;
-    }
-    if (inner[i] === '<' && inner[i + 1] === '/') {
-      const close = inner.slice(i).match(/^<\/[A-Za-z]+>/);
-      if (!close) { i++; continue; }
-      depth--;
-      i += close[0].length;
-      if (depth === 0 && chunkStart !== -1) {
-        children.push(inner.slice(chunkStart, i));
-        chunkStart = -1;
-      }
-      continue;
-    }
-    i++;
-  }
-  if (nonFrameChildSeen) return null;
-  if (children.length < 2) return null;
+  const visual = ['bg', 'fill', 'stroke', 'rounded', 'radius', 'shadow', 'innerShadow', 'blur', 'bgBlur', 'image'];
+  if (visual.some((p) => p in outer)) return null;
+  const direction = /^(col|column|vertical)$/.test(outer.flex) ? 'col' : 'row';
+  if (nodes.length < 2 || nodes.some((n) => n.tag !== 'Frame')) return null;
   // A variant-named outer ("Type=grid, Size=desktop") is a component being
   // built, never "N standalone items".
-  const outerName = (outerAttrs.match(/\bname\s*=\s*"([^"]*)"/) || [])[1] || '';
-  if (outerName.includes('=')) return null;
+  if ((outer.name || '').includes('=')) return null;
   // Children that fill or grow take their size from the wrapper; split out to
   // the canvas they would have nothing to fill.
-  const openTag = (c) => (c.match(/^<Frame\b[^>]*>/) || [''])[0];
-  if (children.some((c) => /\b(?:w|h)\s*=\s*["']fill["']|\bgrow\s*=/.test(openTag(c)))) return null;
+  if (nodes.some(({ props }) => props.w === 'fill' || props.h === 'fill' || 'grow' in props)) return null;
   // Don't split distinct-child composites. A real "N items in a row" pattern
   // has children that share a base name (Button 1/2/3, Card A/B/C) or are
   // structurally interchangeable. A composite has children with unrelated
@@ -135,10 +84,7 @@ function detectWrapperSplit(jsx) {
   // would scatter the pieces. Heuristic: extract a base from each child's
   // name=, strip trailing numbers/letters/slashes. If <50% share the same
   // base, it's a composite — bail out.
-  const childNames = children.map(c => {
-    const m = c.match(/\bname\s*=\s*["']([^"']+)["']/);
-    return m ? m[1] : '';
-  });
+  const childNames = nodes.map((n) => n.props.name || '');
   // Strip a trailing differentiator that's clearly a sibling-index: requires
   // a separator (space, dash, slash, underscore) before the suffix so that
   // distinct names like "TabBar" / "Panel" stay distinct.
@@ -152,7 +98,7 @@ function detectWrapperSplit(jsx) {
   // same base name (the "N items" pattern).
   const distinctBases = new Set(bases);
   if (distinctBases.size > 1) return null;
-  return { direction, children };
+  return { direction, children: nodes.map((n) => jsx.slice(n.start, n.end)) };
 }
 
 // Patterns that aren't worth running as --query because they match Figma's
@@ -307,14 +253,17 @@ function isDaemonRunning(returnDetails = false, force = false) {
       Date.now() - _daemonHealthCache.time < DAEMON_HEALTH_TTL_MS) {
     return _daemonHealthCache.value;
   }
+  _daemonHealthBody = null;
   try {
     const token = getDaemonToken();
     const tokenHeader = token ? ` -H "X-Daemon-Token: ${token}"` : '';
     // one spawn returns both the body (version, bound file) and the status code
+    // The daemon probes Figma for up to 2s before it answers. Giving up earlier
+    // reports a busy daemon as dead; a missing one refuses at once either way.
     const response = execSync(`curl -s -w "\\n%{http_code}"${tokenHeader} http://127.0.0.1:${DAEMON_PORT}/health`, {
       encoding: 'utf8',
       stdio: 'pipe',
-      timeout: 1000
+      timeout: 3000
     });
     const lines = response.trim().split('\n');
     const statusCode = lines.pop().trim();
@@ -526,10 +475,18 @@ async function figmaTabReachable() {
   } catch { return false; }
 }
 
+// True when the last health check was answered by a figma-cli daemon that does
+// not accept our token. It holds the port, so starting another one cannot work.
+function daemonRejectedToken() {
+  return /^Unauthorized: .*token/.test(_daemonHealthBody?.error || '');
+}
+
 async function ensureDaemonRunning(maxWaitMs = 5000) {
   await ensureBrowserModeReady();
   const running = isDaemonRunning(false, true);
-  const mismatched = running && (daemonPinMismatch() || daemonCodeMismatch());
+  const mismatched = running
+    ? daemonPinMismatch() || daemonCodeMismatch()
+    : daemonRejectedToken();
   if (running && !mismatched) return true;
   if (mismatched) {
     // Rebind: the daemon holds ONE CDP connection, fixed at startup.
@@ -741,6 +698,11 @@ async function getFigmaClient() {
   return _figmaClient;
 }
 
+function closeFigmaClient() {
+  _figmaClient?.close();
+  _figmaClient = null;
+}
+
 // Helper: Run code in Figma (replaces figma-use eval)
 async function figmaEval(code) {
   const client = await getFigmaClient();
@@ -781,16 +743,15 @@ function figmaEvalSync(code) {
       if (e.fromDaemon && classifyDaemonError(e) !== 'connection') throw e;
       if (e.code === 'ETIMEDOUT') throw new Error(timeoutMessage(60));
       // Check if we're in Safe Mode (plugin only) - don't fall through to CDP
+      let safeMode = false;
       try {
         const healthToken = getDaemonToken();
         const healthHeader = healthToken ? ` -H "X-Daemon-Token: ${healthToken}"` : '';
         const healthRes = execSync(`curl -s${healthHeader} http://127.0.0.1:${DAEMON_PORT}/health`, { encoding: 'utf8', timeout: 2000 });
         const health = JSON.parse(healthRes);
-        if (health.plugin && !health.cdp) {
-          // Safe Mode - re-throw the error, don't try CDP fallback
-          throw e;
-        }
+        safeMode = health.plugin && !health.cdp;
       } catch {}
+      if (safeMode) throw e;
       // Fall through to direct CDP connection
     }
   }
@@ -807,56 +768,52 @@ function figmaEvalSync(code) {
     import { FigmaClient } from ${JSON.stringify(clientUrl)};
     import { writeFileSync } from 'fs';
 
-    (async () => {
-      try {
-        const client = new FigmaClient();
-        await client.connect(process.env.FIGMA_FILE || null);
-        const result = await client.eval(${JSON.stringify(code)});
-        writeFileSync(${JSON.stringify(resultFile)}, JSON.stringify({ success: true, result }));
-        client.close();
-      } catch (e) {
-        writeFileSync(${JSON.stringify(resultFile)}, JSON.stringify({ success: false, error: e.message }));
-      }
-    })();
+    const client = new FigmaClient();
+    let outcome;
+    try {
+      await client.connect(process.env.FIGMA_FILE || null);
+      outcome = { success: true, result: await client.eval(${JSON.stringify(code)}) };
+    } catch (e) {
+      outcome = { success: false, error: e.message };
+    } finally {
+      // An open socket keeps this process alive until the caller's timeout,
+      // which then hides the real error.
+      client.close();
+    }
+    writeFileSync(${JSON.stringify(resultFile)}, JSON.stringify(outcome));
   `;
 
   writeFileSync(tempFile, script);
   try {
     execSync(`node "${tempFile}"`, { stdio: 'pipe', timeout: 60000 });
-    if (existsSync(resultFile)) {
-      const data = JSON.parse(readFileSync(resultFile, 'utf8'));
-      try { unlinkSync(tempFile); } catch {}
-      try { unlinkSync(resultFile); } catch {}
-      if (data.success) return data.result;
-      throw new Error(data.error);
-    }
+    const data = JSON.parse(readFileSync(resultFile, 'utf8'));
+    if (!data.success) throw new Error(data.error);
+    return data.result;
   } catch (e) {
-    try { unlinkSync(tempFile); } catch {}
-    try { unlinkSync(resultFile); } catch {}
-    throw e;
+    throw e.code === 'ETIMEDOUT' ? new Error(timeoutMessage(60)) : e;
+  } finally {
+    rmSync(tempFile, { force: true });
+    rmSync(resultFile, { force: true });
   }
-  return null;
 }
 
-// Compatibility wrapper for old figmaUse calls
-function figmaUse(args, options = {}) {
-  // Parse eval command
-  const evalMatch = args.match(/^eval\s+"(.+)"$/s) || args.match(/^eval\s+'(.+)'$/s);
+// Run code in Figma and return its result as text. Throws when it fails.
+function evalText(code) {
+  const result = figmaEvalSync(code);
+  return typeof result === 'object' && result !== null ? JSON.stringify(result) : String(result ?? '');
+}
 
-  if (evalMatch) {
-    // Only unescape quotes, NOT \n (which would break string literals like .join('\n'))
-    const code = evalMatch[1].replace(/\\"/g, '"');
-    try {
-      const result = figmaEvalSync(code);
-      if (!options.silent && result !== undefined) {
-        console.log(typeof result === 'object' ? JSON.stringify(result, null, 2) : result);
-      }
-      return typeof result === 'object' ? JSON.stringify(result) : String(result || '');
-    } catch (error) {
-      if (options.silent) return null;
-      throw error;
-    }
-  }
+// Run code in Figma and print its result. Throws when it fails.
+function evalAndPrint(code) {
+  const result = figmaEvalSync(code);
+  if (result === undefined || result === null) return;
+  console.log(typeof result === 'object' ? JSON.stringify(result, null, 2) : result);
+}
+
+// Small subset of the figma-use command line, still reachable through `raw`.
+function figmaUse(args, options = {}) {
+  const evalMatch = args.match(/^eval\s+"(.+)"$/s) || args.match(/^eval\s+'(.+)'$/s);
+  if (evalMatch) return evalAndPrint(evalMatch[1].replace(/\\"/g, '"'));
 
   if (args === 'status' || args.startsWith('status')) {
     try {
@@ -1127,6 +1084,7 @@ export {
   _figmaClient,
   buildNodeSelector,
   checkConnection,
+  closeFigmaClient,
   checkConnectionSync,
   daemonExec,
   detectWrapperSplit,
@@ -1134,6 +1092,8 @@ export {
   fastRender,
   figmaEval,
   figmaEvalSync,
+  evalAndPrint,
+  evalText,
   figmaUse,
   generateDaemonToken,
   generateFillCode,

@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `figma-cli config set connectMode desktop` (or `browser`, `safe`) decides what a bare `figma-cli connect` opens
+- `<Line>` works inside `render`
+- The agent rules make auto-layout, a 4px spacing scale and whole even type sizes the default for everything an agent builds, unless the user asks for something else
+- `export css` writes every mode: the default one in `:root`, the others in `[data-theme="…"]`, Dark also as `.dark`. `export dtcg` keeps the other modes in `$extensions`
+
+### Fixed
+
+- Commands no longer stay on "token mismatch" (403) and take 5 seconds each until a daemon restart
+- A script that fails without a daemon shows its error at once instead of a timeout after 60 seconds
+- `render` stops with the line number when it meets an unknown element, text outside `<Text>` or an unclosed tag. Before, those parts were missing from the result
+- `render` reads values that contain `>`, ignores comments and keeps elements that follow a self-closing `<Slot />`
+- `render` reports text properties that Figma refused
+- `export css` and `export tailwind` resolve variables that point at other variables (they came out as `#NaNNaNNaN`) and keep transparency
+- Token commands report a failure instead of printing a success message. `tokens import` lists what it skipped, and `tokens spacing` creates the whole scale (0.5 is named `0-5`, Figma does not allow a dot)
+- `tokens components` exits when it is done
+- `remove-bg` exports the selected image again
+
 ## 2.5.0 (2026-11-30)
 
 ### Added
