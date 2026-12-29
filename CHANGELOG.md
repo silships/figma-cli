@@ -6,6 +6,7 @@
 
 - `figma-cli config set connectMode desktop` (or `browser`, `safe`) decides what a bare `figma-cli connect` opens
 - `<Line>` works inside `render`
+- The agent rules make auto-layout and exact spacing the default for everything an agent builds, unless the user asks for something else
 - `export css` writes every mode: the default one in `:root`, the others in `[data-theme="…"]`, Dark also as `.dark`. `export dtcg` keeps the other modes in `$extensions`
 
 ### Fixed

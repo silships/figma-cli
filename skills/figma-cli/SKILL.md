@@ -28,6 +28,13 @@ run them silently and give friendly feedback.
 3. **Never delete the user's existing nodes.**
 4. After creating, **verify**: `figma-cli verify "<id>" --measure` (returns a
    screenshot + real w/h so you catch size bugs by numbers, not by eye).
+5. **Build with auto-layout unless the user asks for something else.** Every
+   container gets `flex="row|col"` with `gap` and `p`. No `flex="none"`, no x/y
+   placement and no empty spacer frames; `position="absolute"` only for real
+   overlays such as a badge on a corner. The same goes for changes made in `eval`.
+6. **Keep spacing exact.** Use the values from the user, the reference design or
+   the file's spacing variables (read them first). Without any, stay on 4, 8, 12,
+   16, 24, 32, 40, 48, 64 and give siblings on the same level the same gap.
 
 Every command you need for everyday work is on this page. Only run
 `figma-cli <command> --help` when a task needs a command not listed here.

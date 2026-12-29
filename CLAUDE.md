@@ -136,6 +136,8 @@ CLI is built to finish a task in ONE call and to answer without a readback:
 6. **Never show terminal commands to users.** Run silently, give friendly feedback.
 7. **NEVER delete existing nodes** - users may have components they want to keep!
 8. **Always verify after creating:** `figma-cli verify "NODE_ID"`
+9. **Build with auto-layout unless the user asks for something else:** every container gets `flex="row|col"` with `gap` and `p`. `position="absolute"` only for real overlays
+10. **Keep spacing exact:** values from the user, the reference design or the file's spacing variables; otherwise 4, 8, 12, 16, 24, 32, 40, 48, 64
 
 ### 🎨 THEMED vs SHADCN (read the user's intent)
 
