@@ -766,7 +766,7 @@ function figmaEvalSync(code) {
       const tokenHeader = daemonToken ? ` -H "X-Daemon-Token: ${daemonToken}"` : '';
       const result = execSync(
         `curl -s -X POST http://127.0.0.1:${DAEMON_PORT}/exec -H "Content-Type: application/json"${tokenHeader} -d @"${payloadFile}"`,
-        { encoding: 'utf8', timeout: 60000 }
+        { encoding: 'utf8', timeout: 60000, maxBuffer: 100 * 1024 * 1024 } // ws caps a plugin reply at 100 MiB too
       );
       try { unlinkSync(payloadFile); } catch {}
       if (!result || result.trim() === '') {
